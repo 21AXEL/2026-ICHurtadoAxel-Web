@@ -1,0 +1,211 @@
+package com.comercialpos.security;
+
+import com.comercialpos.controller.AuthController;
+import com.comercialpos.domain.entity.RolUsuario;
+import com.comercialpos.domain.entity.Usuario;
+import com.comercialpos.exception.GlobalExceptionHandler;
+import com.comercialpos.repository.UsuarioRepository;
+import com.comercialpos.service.AuthService;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.Optional;
+
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = {AuthController.class, AuthSecurityIntegrationTest.TestAdminProbeController.class})
+@Import({
+        SecurityConfig.class,
+        JwtService.class,
+        JwtAuthenticationFilter.class,
+        AuthService.class,
+        GlobalExceptionHandler.class,
+        AuthSecurityIntegrationTest.JwtPropsConfig.class,
+        AuthSecurityIntegrationTest.TestAdminProbeController.class
+})
+@TestPropertySource(properties = {
+        "app.security.jwt.secret=Test_JWT_Secret_Key_32_Bytes_Minimum_Length_12345!",
+        "app.security.jwt.expiration-seconds=3600"
+})
+class AuthSecurityIntegrationTest {
+
+    private static final String TEST_SECRET = "Test_JWT_Secret_Key_32_Bytes_Minimum_Length_12345!";
+
+    @EnableConfigurationProperties(JwtProperties.class)
+    static class JwtPropsConfig {
+    }
+
+    @RestController
+    static class TestAdminProbeController {
+        @GetMapping("/api/admin/probe")
+        public String adminProbe() {
+            return "ok-admin";
+        }
+    }
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private JwtService jwtService;
+
+    @MockitoBean
+    private UsuarioRepository usuarioRepository;
+
+    private Usuario adminActivo;
+    private Usuario cajeroActivo;
+
+    @BeforeEach
+    void setUp() {
+        adminActivo = new Usuario("admin", passwordEncoder.encode("ClaveAdmin123!"), "Admin Prueba", RolUsuario.ADMINISTRADOR, true);
+        adminActivo.setId(1L);
+
+        cajeroActivo = new Usuario("cajero1", passwordEncoder.encode("ClaveCajero123!"), "Cajero Prueba", RolUsuario.CAJERO, true);
+        cajeroActivo.setId(2L);
+    }
+
+    @Test
+    void loginExitosoYConsultaPerfilMe() throws Exception {
+        when(usuarioRepository.findByUsername("admin")).thenReturn(Optional.of(adminActivo));
+
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"admin\",\"password\":\"ClaveAdmin123!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.usuario.username").value("admin"))
+                .andExpect(jsonPath("$.usuario.rol").value("ADMINISTRADOR"))
+                .andReturn();
+
+        String body = loginResult.getResponse().getContentAsString();
+        String token = extractJsonField(body, "token");
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("admin"))
+                .andExpect(jsonPath("$.rol").value("ADMINISTRADOR"))
+                .andExpect(jsonPath("$.activo").value(true));
+    }
+
+    @Test
+    void loginConContrasenaIncorrectaRetorna401() throws Exception {
+        when(usuarioRepository.findByUsername("admin")).thenReturn(Optional.of(adminActivo));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"admin\",\"password\":\"Incorrecta\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
+    void loginConUsuarioDesactivadoRetorna401() throws Exception {
+        cajeroActivo.setActivo(false);
+        when(usuarioRepository.findByUsername("cajero1")).thenReturn(Optional.of(cajeroActivo));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"cajero1\",\"password\":\"ClaveCajero123!\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void meSinTokenRetorna401() throws Exception {
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void meConJwtInvalidoRetorna401() throws Exception {
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token.invalido.manipulado"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void meConJwtExpiradoRetorna401() throws Exception {
+        JWTClaimsSet expiredClaims = new JWTClaimsSet.Builder()
+                .subject("admin")
+                .claim("rol", "ADMINISTRADOR")
+                .issueTime(Date.from(Instant.now().minusSeconds(7200)))
+                .expirationTime(Date.from(Instant.now().minusSeconds(60)))
+                .build();
+        SignedJWT expiredJwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), expiredClaims);
+        expiredJwt.sign(new MACSigner(TEST_SECRET.getBytes(StandardCharsets.UTF_8)));
+
+        when(usuarioRepository.findByUsername("admin")).thenReturn(Optional.of(adminActivo));
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredJwt.serialize()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void usuarioDesactivadoEnBdEsRechazadoAunqueSuJwtNoHayaExpirado() throws Exception {
+        String validUnexpiredToken = jwtService.generateToken(cajeroActivo);
+
+        // El usuario se desactiva en base de datos despues de emitir el JWT
+        cajeroActivo.setActivo(false);
+        when(usuarioRepository.findByUsername("cajero1")).thenReturn(Optional.of(cajeroActivo));
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + validUnexpiredToken))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rbacCajeroRecibe403EnRutaAdminYAdministradorAccede200() throws Exception {
+        String cajeroToken = jwtService.generateToken(cajeroActivo);
+        String adminToken = jwtService.generateToken(adminActivo);
+
+        when(usuarioRepository.findByUsername("cajero1")).thenReturn(Optional.of(cajeroActivo));
+        when(usuarioRepository.findByUsername("admin")).thenReturn(Optional.of(adminActivo));
+
+        mockMvc.perform(get("/api/admin/probe")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cajeroToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403));
+
+        mockMvc.perform(get("/api/admin/probe")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk());
+    }
+
+    private String extractJsonField(String json, String field) {
+        String pattern = "\"" + field + "\":\"";
+        int start = json.indexOf(pattern) + pattern.length();
+        int end = json.indexOf("\"", start);
+        return json.substring(start, end);
+    }
+}
+

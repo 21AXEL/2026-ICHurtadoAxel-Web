@@ -1,0 +1,27 @@
+# Variables de entorno locales y credenciales (no subir secretos reales)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Backend Java / Maven
+target/
+backend/target/
+*.jar
+*.war
+*.log
+
+# Frontend Node / Vite
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+
+# IDEs y sistema operativo
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
