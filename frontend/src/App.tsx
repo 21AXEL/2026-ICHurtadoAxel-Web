@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { SessionLoadingScreen } from './components/SessionLoadingScreen';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CatalogoPage } from './pages/CatalogoPage';
 import { EmpleadosPage } from './pages/EmpleadosPage';
@@ -10,7 +11,10 @@ import { RoleHomePage } from './pages/RoleHomePage';
 import { getHomeRouteForRole } from './types/auth';
 
 function RoleHomeRedirect() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isInitializing, user } = useAuth();
+  if (isInitializing) {
+    return <SessionLoadingScreen />;
+  }
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace />;
   }

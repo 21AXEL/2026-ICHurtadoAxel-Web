@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getHomeRouteForRole, getRolLabel, type RolUsuario } from '../types/auth';
+import { SessionLoadingScreen } from './SessionLoadingScreen';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -9,8 +10,12 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
-  const { isAuthenticated, user, hasRole } = useAuth();
+  const { isAuthenticated, isInitializing, user, hasRole } = useAuth();
   const location = useLocation();
+
+  if (isInitializing) {
+    return <SessionLoadingScreen />;
+  }
 
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace state={{ from: location }} />;

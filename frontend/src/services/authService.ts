@@ -6,13 +6,26 @@ export function loginWithCredentials(credentials: LoginRequest): Promise<LoginRe
     method: 'POST',
     body: credentials,
     requiresAuth: false,
+    notifyOnUnauthorized: false,
   });
 }
 
-export function fetchAuthenticatedProfile(): Promise<UsuarioProfile> {
+export function fetchAuthenticatedProfile(options?: {
+  silent?: boolean;
+  signal?: AbortSignal;
+}): Promise<UsuarioProfile> {
   return apiRequest<UsuarioProfile>('/auth/me', {
     method: 'GET',
     requiresAuth: true,
+    notifyOnUnauthorized: !options?.silent,
+    signal: options?.signal,
   });
 }
 
+export function logoutSession(): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>('/auth/logout', {
+    method: 'POST',
+    requiresAuth: false,
+    notifyOnUnauthorized: false,
+  });
+}

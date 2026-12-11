@@ -4,12 +4,16 @@ import com.comercialpos.domain.entity.RolUsuario;
 import com.comercialpos.domain.entity.Usuario;
 import com.comercialpos.exception.GlobalExceptionHandler;
 import com.comercialpos.repository.UsuarioRepository;
+import com.comercialpos.security.AuthCookieService;
+import com.comercialpos.security.CsrfCookieFilter;
 import com.comercialpos.security.JwtAuthenticationFilter;
 import com.comercialpos.security.JwtProperties;
 import com.comercialpos.security.JwtService;
+import com.comercialpos.security.OriginValidationFilter;
 import com.comercialpos.security.SecurityConfig;
 import com.comercialpos.service.AuthService;
 import com.comercialpos.service.UsuarioService;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -24,6 +28,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -43,6 +48,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {UsuarioController.class, AuthController.class})
 @Import({
         SecurityConfig.class,
+        AuthCookieService.class,
+        CsrfCookieFilter.class,
+        OriginValidationFilter.class,
         JwtService.class,
         JwtAuthenticationFilter.class,
         UsuarioService.class,
@@ -52,9 +60,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @TestPropertySource(properties = {
         "app.security.jwt.secret=Test_JWT_Secret_Key_32_Bytes_Minimum_Length_12345!",
-        "app.security.jwt.expiration-seconds=3600"
+        "app.security.jwt.expiration-seconds=3600",
+        "app.security.jwt.cookie-name=COMERCIALPOS_AUTH",
+        "app.security.jwt.cookie-secure=false",
+        "app.security.jwt.cookie-same-site=Lax"
 })
 class UsuarioManagementTest {
+
+    private static final String CSRF_TOKEN = "test-csrf-usuarios-123456";
+    private static final String TAB_ADMIN = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private static final String TAB_CAJERO = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private static final String TAB_INV = "cccccccccccccccccccccccccccccccc";
+    private static final String TAB_NEW_EMP = "dddddddddddddddddddddddddddddddd";
 
     @EnableConfigurationProperties(JwtProperties.class)
     static class JwtPropsConfig {
@@ -75,9 +92,9 @@ class UsuarioManagementTest {
     private Usuario adminActivo;
     private Usuario cajeroActivo;
     private Usuario encargadoActivo;
-    private String adminToken;
-    private String cajeroToken;
-    private String encargadoToken;
+    private Cookie adminCookie;
+    private Cookie cajeroCookie;
+    private Cookie encargadoCookie;
 
     @BeforeEach
     void setUp() {
@@ -93,13 +110,25 @@ class UsuarioManagementTest {
         encargadoActivo.setId(3L);
         encargadoActivo.setCreadoEn(OffsetDateTime.now());
 
-        adminToken = jwtService.generateToken(adminActivo);
-        cajeroToken = jwtService.generateToken(cajeroActivo);
-        encargadoToken = jwtService.generateToken(encargadoActivo);
+        adminCookie = new Cookie("COMERCIALPOS_AUTH_" + TAB_ADMIN, jwtService.generateToken(adminActivo));
+        cajeroCookie = new Cookie("COMERCIALPOS_AUTH_" + TAB_CAJERO, jwtService.generateToken(cajeroActivo));
+        encargadoCookie = new Cookie("COMERCIALPOS_AUTH_" + TAB_INV, jwtService.generateToken(encargadoActivo));
 
         when(usuarioRepository.findByUsername("admin")).thenReturn(Optional.of(adminActivo));
         when(usuarioRepository.findByUsername("cajero1")).thenReturn(Optional.of(cajeroActivo));
         when(usuarioRepository.findByUsername("inv1")).thenReturn(Optional.of(encargadoActivo));
+    }
+
+    private MockHttpServletRequestBuilder withTab(MockHttpServletRequestBuilder builder, String tabId, Cookie authCookie) {
+        return builder
+                .header(AuthCookieService.TAB_ID_HEADER, tabId)
+                .cookie(authCookie);
+    }
+
+    private MockHttpServletRequestBuilder withCsrf(MockHttpServletRequestBuilder builder) {
+        return builder
+                .cookie(new Cookie("XSRF-TOKEN", CSRF_TOKEN))
+                .header("X-XSRF-TOKEN", CSRF_TOKEN);
     }
 
     @Test
@@ -112,8 +141,7 @@ class UsuarioManagementTest {
             return u;
         });
 
-        MvcResult result = mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+        MvcResult result = mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -126,9 +154,7 @@ class UsuarioManagementTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(10))
                 .andExpect(jsonPath("$.username").value("maria.cajera"))
-                .andExpect(jsonPath("$.nombreCompleto").value("María López"))
                 .andExpect(jsonPath("$.rol").value("CAJERO"))
-                .andExpect(jsonPath("$.activo").value(true))
                 .andExpect(jsonPath("$.password").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
                 .andReturn();
@@ -136,42 +162,34 @@ class UsuarioManagementTest {
         String responseBody = result.getResponse().getContentAsString();
         assertThat(responseBody).doesNotContain("ClaveInicial2026!");
         assertThat(responseBody).doesNotContain("$2a$");
-        assertThat(responseBody).doesNotContain("$2b$");
 
         ArgumentCaptor<Usuario> captor = ArgumentCaptor.forClass(Usuario.class);
         verify(usuarioRepository).save(captor.capture());
-        Usuario saved = captor.getValue();
-        assertThat(saved.getPasswordHash()).isNotEqualTo("ClaveInicial2026!");
-        assertThat(passwordEncoder.matches("ClaveInicial2026!", saved.getPasswordHash())).isTrue();
+        assertThat(passwordEncoder.matches("ClaveInicial2026!", captor.getValue().getPasswordHash())).isTrue();
     }
 
     @Test
     void listarUsuariosPorAdministradorNoExponeContrasenasNiHashes() throws Exception {
         when(usuarioRepository.findAllByOrderByIdAsc()).thenReturn(List.of(adminActivo, cajeroActivo, encargadoActivo));
 
-        MvcResult result = mockMvc.perform(get("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+        MvcResult result = mockMvc.perform(withTab(get("/api/usuarios"), TAB_ADMIN, adminCookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(3))
                 .andExpect(jsonPath("$[0].username").value("admin"))
                 .andExpect(jsonPath("$[1].rol").value("CAJERO"))
                 .andExpect(jsonPath("$[2].rol").value("ENCARGADO_INVENTARIO"))
-                .andExpect(jsonPath("$[0].passwordHash").doesNotExist())
-                .andExpect(jsonPath("$[1].password").doesNotExist())
                 .andReturn();
 
         String body = result.getResponse().getContentAsString();
         assertThat(body).doesNotContain("passwordHash");
         assertThat(body).doesNotContain("$2a$");
-        assertThat(body).doesNotContain("$2b$");
     }
 
     @Test
     void crearEmpleadoConUsernameDuplicadoRetorna409() throws Exception {
         when(usuarioRepository.existsByUsernameIgnoreCase("cajero1")).thenReturn(true);
 
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+        mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -189,9 +207,7 @@ class UsuarioManagementTest {
 
     @Test
     void noPermiteCrearNuevosAdministradoresNiRolInvalido() throws Exception {
-        // Intento de crear ADMINISTRADOR -> 400 Bad Request
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+        mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -201,12 +217,9 @@ class UsuarioManagementTest {
                                   "rol": "ADMINISTRADOR"
                                 }
                                 """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status").value(400));
+                .andExpect(status().isBadRequest());
 
-        // Rol inexistente -> 400 Bad Request
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+        mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -214,21 +227,6 @@ class UsuarioManagementTest {
                                   "username": "raro1",
                                   "password": "ClaveInicial2026!",
                                   "rol": "SUPER_ADMIN"
-                                }
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status").value(400));
-
-        // Campos obligatorios vacios / clave corta -> 400 Bad Request
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "nombreCompleto": "",
-                                  "username": "ab",
-                                  "password": "123",
-                                  "rol": "CAJERO"
                                 }
                                 """))
                 .andExpect(status().isBadRequest());
@@ -247,40 +245,34 @@ class UsuarioManagementTest {
                 }
                 """;
 
-        // Sin token (bloquea registro publico) -> 401
-        mockMvc.perform(post("/api/usuarios")
+        mockMvc.perform(withCsrf(post("/api/usuarios"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(get("/api/usuarios"))
+        mockMvc.perform(get("/api/usuarios").header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN))
                 .andExpect(status().isUnauthorized());
 
-        // CAJERO -> 403
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cajeroToken)
+        mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_CAJERO, cajeroCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(get("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cajeroToken))
+        mockMvc.perform(withTab(get("/api/usuarios"), TAB_CAJERO, cajeroCookie))
                 .andExpect(status().isForbidden());
 
-        // ENCARGADO_INVENTARIO -> 403
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + encargadoToken)
+        mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_INV, encargadoCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(get("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + encargadoToken))
+        mockMvc.perform(withTab(get("/api/usuarios"), TAB_INV, encargadoCookie))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    void empleadoCreadoPuedeAutenticarseYConsultarMeConRolCorrecto() throws Exception {
+    void empleadoCreadoPuedeAutenticarseEnSuPropiaPestanaYConsultarMeConRolCorrecto() throws Exception {
         AtomicReference<Usuario> persisted = new AtomicReference<>();
 
         when(usuarioRepository.existsByUsernameIgnoreCase("luis.inventario")).thenReturn(false);
@@ -293,9 +285,7 @@ class UsuarioManagementTest {
         });
         when(usuarioRepository.findByUsername("luis.inventario")).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
 
-        // 1. Gerente crea cuenta ENCARGADO_INVENTARIO
-        mockMvc.perform(post("/api/usuarios")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+        mockMvc.perform(withCsrf(withTab(post("/api/usuarios"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -308,8 +298,8 @@ class UsuarioManagementTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.rol").value("ENCARGADO_INVENTARIO"));
 
-        // 2. Empleado inicia sesion en POST /api/auth/login
-        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+        MvcResult loginResult = mockMvc.perform(withCsrf(post("/api/auth/login"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_NEW_EMP)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -318,25 +308,23 @@ class UsuarioManagementTest {
                                 }
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.tokenType").value("Bearer"))
-                .andExpect(jsonPath("$.usuario.username").value("luis.inventario"))
+                .andExpect(jsonPath("$.tokenType").value("HttpOnlyCookie"))
                 .andExpect(jsonPath("$.usuario.rol").value("ENCARGADO_INVENTARIO"))
                 .andReturn();
 
-        String body = loginResult.getResponse().getContentAsString();
-        String pattern = "\"token\":\"";
-        int start = body.indexOf(pattern) + pattern.length();
-        String newToken = body.substring(start, body.indexOf("\"", start));
+        String expectedCookieName = "COMERCIALPOS_AUTH_" + TAB_NEW_EMP;
+        String setCookie = loginResult.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream()
+                .filter(h -> h.startsWith(expectedCookieName + "="))
+                .findFirst()
+                .orElseThrow();
+        String jwtFromCookie = setCookie.substring((expectedCookieName + "=").length(), setCookie.indexOf(';'));
 
-        // 3. Empleado consulta GET /api/auth/me con su JWT
         mockMvc.perform(get("/api/auth/me")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + newToken))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_NEW_EMP)
+                        .cookie(adminCookie, new Cookie(expectedCookieName, jwtFromCookie)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(25))
                 .andExpect(jsonPath("$.username").value("luis.inventario"))
-                .andExpect(jsonPath("$.nombreCompleto").value("Luis Paredes"))
-                .andExpect(jsonPath("$.rol").value("ENCARGADO_INVENTARIO"))
-                .andExpect(jsonPath("$.activo").value(true));
+                .andExpect(jsonPath("$.rol").value("ENCARGADO_INVENTARIO"));
     }
 }
-

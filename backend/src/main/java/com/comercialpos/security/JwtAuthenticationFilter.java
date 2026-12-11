@@ -4,9 +4,9 @@ import com.comercialpos.domain.entity.Usuario;
 import com.comercialpos.repository.UsuarioRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -21,14 +21,18 @@ import java.util.Optional;
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
-    private static final String BEARER_PREFIX = "Bearer ";
-
     private final JwtService jwtService;
     private final UsuarioRepository usuarioRepository;
+    private final AuthCookieService authCookieService;
 
-    public JwtAuthenticationFilter(JwtService jwtService, UsuarioRepository usuarioRepository) {
+    public JwtAuthenticationFilter(
+            JwtService jwtService,
+            UsuarioRepository usuarioRepository,
+            AuthCookieService authCookieService
+    ) {
         this.jwtService = jwtService;
         this.usuarioRepository = usuarioRepository;
+        this.authCookieService = authCookieService;
     }
 
     @Override
@@ -37,36 +41,57 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (authHeader != null && authHeader.startsWith(BEARER_PREFIX)
-                && SecurityContextHolder.getContext().getAuthentication() == null) {
+        if (SecurityContextHolder.getContext().getAuthentication() == null) {
+            // Seleccion estricta y exclusiva por X-Tab-Id: sin fallback a otra cookie ni a Bearer.
+            Optional<String> tokenOpt = resolveTabCookieToken(request);
+            if (tokenOpt.isPresent()) {
+                Optional<String> usernameOpt = jwtService.extractUsernameIfValid(tokenOpt.get());
 
-            String token = authHeader.substring(BEARER_PREFIX.length()).trim();
-            Optional<String> usernameOpt = jwtService.extractUsernameIfValid(token);
-
-            if (usernameOpt.isPresent()) {
-                Optional<Usuario> usuarioOpt = usuarioRepository.findByUsername(usernameOpt.get());
-                if (usuarioOpt.isPresent() && usuarioOpt.get().isActivo()) {
-                    Usuario usuario = usuarioOpt.get();
-                    AuthenticatedUser principal = new AuthenticatedUser(
-                            usuario.getId(),
-                            usuario.getUsername(),
-                            usuario.getNombreCompleto(),
-                            usuario.getRol(),
-                            usuario.isActivo()
-                    );
-                    List<SimpleGrantedAuthority> authorities = List.of(
-                            new SimpleGrantedAuthority("ROLE_" + usuario.getRol().name())
-                    );
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(principal, null, authorities);
-                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                if (usernameOpt.isPresent()) {
+                    Optional<Usuario> usuarioOpt = usuarioRepository.findByUsername(usernameOpt.get());
+                    if (usuarioOpt.isPresent() && usuarioOpt.get().isActivo()) {
+                        Usuario usuario = usuarioOpt.get();
+                        AuthenticatedUser principal = new AuthenticatedUser(
+                                usuario.getId(),
+                                usuario.getUsername(),
+                                usuario.getNombreCompleto(),
+                                usuario.getRol(),
+                                usuario.isActivo()
+                        );
+                        List<SimpleGrantedAuthority> authorities = List.of(
+                                new SimpleGrantedAuthority("ROLE_" + usuario.getRol().name())
+                        );
+                        UsernamePasswordAuthenticationToken authentication =
+                                new UsernamePasswordAuthenticationToken(principal, null, authorities);
+                        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                        SecurityContextHolder.getContext().setAuthentication(authentication);
+                    }
                 }
             }
         }
 
         filterChain.doFilter(request, response);
     }
-}
 
+    private Optional<String> resolveTabCookieToken(HttpServletRequest request) {
+        Optional<String> tabIdOpt = authCookieService.extractValidTabId(request);
+        if (tabIdOpt.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return Optional.empty();
+        }
+
+        String expectedCookieName = authCookieService.buildCookieNameForTab(tabIdOpt.get());
+        for (Cookie cookie : cookies) {
+            if (expectedCookieName.equals(cookie.getName())
+                    && cookie.getValue() != null
+                    && !cookie.getValue().isBlank()) {
+                return Optional.of(cookie.getValue().trim());
+            }
+        }
+        return Optional.empty();
+    }
+}

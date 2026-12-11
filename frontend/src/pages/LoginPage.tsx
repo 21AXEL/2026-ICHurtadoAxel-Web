@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { SessionLoadingScreen } from '../components/SessionLoadingScreen';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../services/apiClient';
 import { getHomeRouteForRole } from '../types/auth';
 
 export function LoginPage() {
-  const { login, isAuthenticated, user, sessionNotice, clearSessionNotice } = useAuth();
+  const { login, isAuthenticated, isInitializing, user, sessionNotice, clearSessionNotice } = useAuth();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState('');
@@ -13,6 +14,10 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  if (isInitializing) {
+    return <SessionLoadingScreen />;
+  }
 
   if (isAuthenticated && user) {
     return <Navigate to={getHomeRouteForRole(user.rol)} replace />;

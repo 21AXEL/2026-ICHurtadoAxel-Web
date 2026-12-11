@@ -25,6 +25,9 @@ app:
     jwt:
       secret: ${JWT_SECRET}
       expiration-seconds: ${JWT_EXPIRATION_SECONDS:28800}
+      cookie-name: ${AUTH_COOKIE_NAME:COMERCIALPOS_AUTH}
+      cookie-secure: ${AUTH_COOKIE_SECURE:true}
+      cookie-same-site: ${AUTH_COOKIE_SAMESITE:Lax}
   bootstrap:
     admin:
       username: ${APP_BOOTSTRAP_ADMIN_USERNAME:}

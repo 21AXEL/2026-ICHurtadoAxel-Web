@@ -13,6 +13,11 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,20 +28,47 @@ import java.time.OffsetDateTime;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final CsrfCookieFilter csrfCookieFilter;
+    private final OriginValidationFilter originValidationFilter;
+    private final AuthCookieService authCookieService;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            CsrfCookieFilter csrfCookieFilter,
+            OriginValidationFilter originValidationFilter,
+            AuthCookieService authCookieService
+    ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.csrfCookieFilter = csrfCookieFilter;
+        this.originValidationFilter = originValidationFilter;
+        this.authCookieService = authCookieService;
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        CookieCsrfTokenRepository csrfTokenRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        csrfTokenRepository.setCookiePath("/");
+        csrfTokenRepository.setCookieCustomizer(cookie -> cookie
+                .secure(authCookieService.isCookieSecure())
+                .sameSite(authCookieService.getCookieSameSite())
+        );
+
+        CsrfTokenRequestAttributeHandler csrfRequestHandler = new CsrfTokenRequestAttributeHandler();
+        csrfRequestHandler.setCsrfRequestAttributeName(null);
+
         return http
-                .csrf(AbstractHttpConfigurer::disable)
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(csrfTokenRepository)
+                        .csrfTokenRequestHandler(csrfRequestHandler)
+                        .sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy())
+                )
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me")
                                 .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO", "CAJERO")
 
@@ -71,15 +103,21 @@ public class SecurityConfig {
                                         "Autenticación requerida o sesión inválida",
                                         request.getRequestURI()
                                 ))
-                        .accessDeniedHandler((request, response, accessDeniedException) ->
-                                writeErrorResponse(
-                                        response,
-                                        HttpServletResponse.SC_FORBIDDEN,
-                                        "FORBIDDEN",
-                                        "No tiene permisos para acceder a este recurso",
-                                        request.getRequestURI()
-                                ))
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            String message = (accessDeniedException instanceof CsrfException)
+                                    ? "Token CSRF faltante o inválido"
+                                    : "No tiene permisos para acceder a este recurso";
+                            writeErrorResponse(
+                                    response,
+                                    HttpServletResponse.SC_FORBIDDEN,
+                                    "FORBIDDEN",
+                                    message,
+                                    request.getRequestURI()
+                            );
+                        })
                 )
+                .addFilterBefore(originValidationFilter, CsrfFilter.class)
+                .addFilterAfter(csrfCookieFilter, CsrfFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
@@ -117,4 +155,3 @@ public class SecurityConfig {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }
-

@@ -23,9 +23,9 @@ export function AppLayout({ children }: AppLayoutProps) {
   const currentItem = navItems.find((item) => item.to === location.pathname);
   const sectionTitle = currentItem?.label ?? panelTitle;
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setSidebarOpen(false);
-    logout('Has cerrado sesión correctamente.');
+    await logout('Has cerrado sesión correctamente.');
     navigate('/login', { replace: true });
   };
 
