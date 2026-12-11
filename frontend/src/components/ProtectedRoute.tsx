@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { getRolLabel, type RolUsuario } from '../types/auth';
+import { getHomeRouteForRole, getRolLabel, type RolUsuario } from '../types/auth';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -26,8 +26,8 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
             Tu rol actual (<strong>{getRolLabel(user.rol)}</strong>) no tiene autorización para
             acceder a esta sección.
           </p>
-          <Link to="/inicio" className="btn btn-primary">
-            Volver al inicio
+          <Link to={getHomeRouteForRole(user.rol)} className="btn btn-primary">
+            Volver a mi panel
           </Link>
         </section>
       </main>

@@ -14,8 +14,9 @@ En coherencia con el modelo de seguridad **JWT/RBAC** definido en `docs/02_requi
 
 | Actor (Interfaz) | Rol técnico JWT | Responsabilidad principal |
 | :--- | :--- | :--- |
-| **Encargado de tienda** | `ADMINISTRADOR` | Gestiona usuarios, catálogo, precios minoristas/mayoristas, **entradas de mercancía, ajustes de inventario y bajas por prendas dañadas**, consultas operativas y puede ejecutar también operaciones de mostrador sobre la misma base de datos PostgreSQL. |
-| **Cajero** | `CAJERO` | Consulta catálogo/variantes y stock disponible en **solo lectura**, registra ventas presenciales, clientes, Plan Separe y abonos, opera apertura/cierre con arqueo de su propia caja y emite comprobantes internos PDF, sin permisos de administración. |
+| **Gerente / Dueño** | `ADMINISTRADOR` | Crea y edita productos, variantes y precios; gestiona empleados/roles, panel de analíticas/reportes y metas mensuales de ventas; y puede ejecutar operaciones comerciales y de inventario cuando corresponda. |
+| **Encargado de inventario** | `ENCARGADO_INVENTARIO` | Consulta catálogo y precios en **solo lectura**; registra entradas de mercancía, correcciones justificadas y bajas por productos dañados en `ajustes_inventario` (no crea productos ni modifica precios, ni opera caja o ventas). |
+| **Cajero** | `CAJERO` | Consulta productos, precios y existencias en **solo lectura**; registra ventas presenciales, clientes, Plan Separe, abonos y operaciones de su propia caja (no modifica precios, productos ni inventario manualmente). |
 
 *(Nota de seguridad transversal: En cada petición autenticada, el filtro JWT de Spring Security debe validar que el usuario siga en estado `ACTIVO` en PostgreSQL, impidiendo cualquier operación a usuarios desactivados aunque su token JWT aún no haya expirado. Las autorizaciones finales de cancelación/vencimiento de Plan Separe `CU-12` permanecen sujetas a `PD-02`).*
 
@@ -23,22 +24,23 @@ En coherencia con el modelo de seguridad **JWT/RBAC** definido en `docs/02_requi
 
 ## 2. Diagrama de Casos de Uso
 
-El siguiente diagrama organiza los **17 casos de uso** por módulo funcional y su relación con los actores **Administrador** y **Cajero**:
+El siguiente diagrama organiza los **18 casos de uso** por módulo funcional y su relación con los tres actores (**Gerente / Dueño**, **Encargado de inventario** y **Cajero**):
 
 ```mermaid
 flowchart LR
-    ADMIN["Administrador (ADMINISTRADOR)"]
+    ADMIN["Gerente / Dueno (ADMINISTRADOR)"]
+    INV["Encargado de inventario (ENCARGADO_INVENTARIO)"]
     CAJ["Cajero (CAJERO)"]
 
-    subgraph SEG["Seguridad y Usuarios"]
+    subgraph SEG["Seguridad y Empleados"]
         CU01(["CU-01: Iniciar sesion JWT"])
-        CU02(["CU-02: Gestionar usuarios y roles"])
+        CU02(["CU-02: Gestionar empleados y roles"])
     end
 
     subgraph CAT["Catalogo e Inventario"]
         CU03(["CU-03: Gestionar categorias y productos"])
         CU04(["CU-04: Gestionar variantes, precios y stock"])
-        CU05(["CU-05: Registrar ajuste manual de stock"])
+        CU05(["CU-05: Entradas, ajustes y bajas por danos"])
         CU06(["CU-06: Registrar y buscar clientes"])
     end
 
@@ -55,11 +57,12 @@ flowchart LR
         CU13(["CU-13: Consultar Planes Separe"])
     end
 
-    subgraph CAJA["Control de Caja y Reportes"]
+    subgraph CAJA["Control de Caja y Analiticas Gerenciales"]
         CU14(["CU-14: Abrir sesion de caja USD"])
         CU15(["CU-15: Consultar caja y egresos menores"])
         CU16(["CU-16: Cerrar caja con arqueo USD y PDF"])
-        CU17(["CU-17: Consultar resumen operativo diario"])
+        CU17(["CU-17: Panel de analiticas y reportes"])
+        CU18(["CU-18: Configurar metas mensuales de ventas"])
     end
 
     ADMIN --> CU01
@@ -79,6 +82,12 @@ flowchart LR
     ADMIN --> CU15
     ADMIN --> CU16
     ADMIN --> CU17
+    ADMIN --> CU18
+
+    INV --> CU01
+    INV -. "Solo lectura" .-> CU03
+    INV -. "Solo lectura" .-> CU04
+    INV --> CU05
 
     CAJ --> CU01
     CAJ -. "Solo lectura" .-> CU03
@@ -98,17 +107,17 @@ flowchart LR
 
 ---
 
-## 3. Matriz de trazabilidad: Requisitos Funcionales (RF-01 a RF-24) vs. Casos de Uso
+## 3. Matriz de trazabilidad: Requisitos Funcionales (RF-01 a RF-25) vs. Casos de Uso
 
 | Requisito | Descripción breve | Prioridad MoSCoW | Caso(s) de Uso asociado(s) |
 | :--- | :--- | :--- | :--- |
 | **RF-01** | Inicio de sesión con emisión de JWT | Must Have | `CU-01` |
-| **RF-02** | Gestión de usuarios y roles (`ADMINISTRADOR` / `CAJERO`) | Must Have | `CU-02` |
+| **RF-02** | Gestión de empleados y roles (`ADMINISTRADOR` / `ENCARGADO_INVENTARIO` / `CAJERO`) | Must Have | `CU-02` |
 | **RF-03** | Control de acceso basado en roles (RBAC) en API y UI | Must Have | `CU-01`, `CU-02` *(transversal a todos los CU)* |
 | **RF-04** | Gestión de categorías y productos base | Must Have | `CU-03` |
 | **RF-05** | Gestión de variantes, SKU, precios minorista/mayorista | Must Have | `CU-04` |
 | **RF-06** | Visualización en tiempo real de stock físico, reservado y disponible | Must Have | `CU-04`, `CU-07`, `CU-09`, `CU-11` |
-| **RF-07** | Ajuste manual de stock físico con motivo | Should Have | `CU-05` |
+| **RF-07** | Entradas de mercancía, ajustes de inventario y bajas por daños | Must Have | `CU-05` |
 | **RF-08** | Registro y búsqueda de clientes | Must Have | `CU-06` |
 | **RF-09** | Registro de venta presencial en mostrador | Must Have | `CU-07` |
 | **RF-10** | Selección de medio de pago (`EFECTIVO` / `TRANSFERENCIA`) y validación de caja | Must Have | `CU-07` |
@@ -125,7 +134,8 @@ flowchart LR
 | **RF-21** | Comprobante interno PDF de venta presencial | Must Have | `CU-07`, `CU-08` |
 | **RF-22** | Comprobante interno PDF de Plan Separe / abono / entrega | Must Have | `CU-09`, `CU-10`, `CU-11` |
 | **RF-23** | Reporte PDF de cierre y arqueo de caja | Must Have | `CU-16` |
-| **RF-24** | Resumen operativo diario en pantalla | Could Have | `CU-17` |
+| **RF-24** | Panel de analíticas gerenciales (ventas, cajeros, top productos, efectivo/transferencias, abonos separados y daños) | Should Have | `CU-17` |
+| **RF-25** | Meta mensual de ventas configurable y porcentaje de cumplimiento | Should Have | `CU-18`, `CU-17` |
 
 ---
 
@@ -133,15 +143,16 @@ flowchart LR
 
 Además de las **8 fichas detalladas** de la Sección 5, los casos de uso complementarios del catálogo cubren:
 
-- **`CU-02` Gestionar usuarios y roles:** Alta, edición, activación/desactivación y asignación de rol (`ADMINISTRADOR` o `CAJERO`) exclusiva para `ADMINISTRADOR` (`RF-02`, `RF-03`).
-- **`CU-03` Gestionar categorías y productos base:** CRUD lógico de categorías y productos padre por `ADMINISTRADOR`, y consulta en **solo lectura** para `CAJERO` (`RF-03`, `RF-04`).
-- **`CU-05` Registrar entradas, ajustes de inventario y bajas por daños:** Exclusivo del **Encargado de tienda (`ADMINISTRADOR`)** sobre la tabla `ajustes_inventario`. Las prendas dañadas se registran como ajustes negativos con cantidad, motivo, responsable y fecha, **sin contabilizarse como ventas** y garantizando siempre `stock_fisico >= stock_reservado` (`RF-07`, `RN-13`).
+- **`CU-02` Gestionar empleados y roles:** Alta, edición, activación/desactivación y asignación de rol (`ADMINISTRADOR`, `ENCARGADO_INVENTARIO` o `CAJERO`) exclusiva para **Gerente/Dueño (`ADMINISTRADOR`)** (`RF-02`, `RF-03`).
+- **`CU-03` Gestionar categorías y productos base:** CRUD lógico de categorías y productos padre exclusivo de **`ADMINISTRADOR`** (*Gerente/Dueño*), y consulta en **solo lectura** para `ENCARGADO_INVENTARIO` y `CAJERO` (`RF-03`, `RF-04`).
+- **`CU-05` Registrar entradas, correcciones y bajas por daños:** Ejecutado por **`ENCARGADO_INVENTARIO`** y **`ADMINISTRADOR`** sobre la tabla `ajustes_inventario`. Las bajas por productos dañados se registran como ajustes negativos con cantidad, motivo, responsable y fecha, **sin contabilizarse como ventas** y garantizando siempre `stock_fisico >= stock_reservado` (`RF-07`, `RN-13`).
 - **`CU-06` Registrar y buscar clientes:** Búsqueda por nombre/identificación y registro obligatorio para Plan Separe (`RF-08`).
 - **`CU-08` Consultar historial de ventas:** Filtros por fecha, cajero, cliente y medio de pago, con reimpresión PDF (`RF-11`, `RF-21`).
 - **`CU-12` Gestionar cancelación o vencimiento de Plan Separe:** Libera `stock reservado` si el apartado no ha sido entregado; autorizaciones, plazos y tratamiento de abonos sujetos a `PD-01`, `PD-02` y `PD-03` (`RF-15`, `RN-08`).
 - **`CU-13` Consultar Planes Separe:** Listado por estado (`ACTIVO`, `PAGADO`, `ENTREGADO`, `CANCELADO`, `VENCIDO`), abonos y estado de entrega (`RF-16`).
-- **`CU-15` Consultar resumen de caja y egresos menores:** El `CAJERO` consulta únicamente el resumen en vivo de **su propia sesión de caja** (efectivo esperado vs. transferencias, sin permisos de administración); el `ADMINISTRADOR` consulta las sesiones y, si aplica, registra egresos menores (`RF-18`, `RF-19`).
-- **`CU-17` Consultar resumen operativo diario:** Totales diarios de ventas y abonos por medio de pago y modalidad (`RF-24`).
+- **`CU-15` Consultar resumen de caja y egresos menores:** El `CAJERO` consulta únicamente el resumen en vivo de **su propia sesión de caja** (efectivo esperado vs. transferencias, sin permisos de administración); el `ADMINISTRADOR` supervisa las sesiones y, si aplica, registra egresos menores (`RF-18`, `RF-19`).
+- **`CU-17` Consultar panel de analíticas gerenciales:** Exclusivo del **Gerente/Dueño (`ADMINISTRADOR`)**. Presenta ventas diarias y mensuales (ingresos brutos por ventas, nunca ganancias netas), ventas agrupadas por cajero, ranking de productos más vendidos, porcentaje de cumplimiento de la meta mensual, cobros en `EFECTIVO` vs. `TRANSFERENCIA`, recaudo de abonos de Plan Separe en bloque separado (sin doble contabilización) y pérdidas de inventario por daños (`RF-24`, `RN-14`).
+- **`CU-18` Configurar metas mensuales de ventas:** Exclusivo del **Gerente/Dueño (`ADMINISTRADOR`)**. Permite definir o actualizar el monto objetivo USD para un mes/año específico (`RF-25`).
 
 ---
 
@@ -152,7 +163,7 @@ Además de las **8 fichas detalladas** de la Sección 5, los casos de uso comple
 | Campo | Descripción |
 | :--- | :--- |
 | **Código y Nombre** | `CU-01`: Iniciar sesión con autenticación JWT |
-| **Actor principal** | `ADMINISTRADOR`, `CAJERO` |
+| **Actor principal** | `ADMINISTRADOR`, `ENCARGADO_INVENTARIO`, `CAJERO` |
 | **Requisitos asociados** | `RF-01`, `RF-03`, `RNF-01` |
 | **Reglas de negocio** | Control de acceso RBAC según rol asignado |
 
@@ -165,7 +176,7 @@ Además de las **8 fichas detalladas** de la Sección 5, los casos de uso comple
 2. El usuario ingresa su nombre de usuario y contraseña y presiona *Iniciar sesión*.
 3. El frontend envía una petición `POST` a la API REST de autenticación en Spring Boot 4.2.
 4. El backend verifica la existencia del usuario, comprueba que esté activo y valida el hash `BCrypt` de la contraseña.
-5. El backend genera un token **JWT** firmado con el identificador del usuario, su rol (`ADMINISTRADOR` o `CAJERO`) y tiempo de expiración.
+5. El backend genera un token **JWT** firmado con el identificador del usuario, su rol (`ADMINISTRADOR`, `ENCARGADO_INVENTARIO` o `CAJERO`) y tiempo de expiración.
 6. El backend retorna `200 OK` con el token JWT y los datos básicos del perfil.
 7. El frontend almacena el token de sesión, configura la cabecera `Authorization: Bearer <token>` para futuras peticiones y redirige al módulo principal habilitado para su rol.
 
@@ -178,7 +189,7 @@ Además de las **8 fichas detalladas** de la Sección 5, los casos de uso comple
 - **E3 (Token expirado durante operación):** Ante expiración del JWT en una solicitud posterior, el backend retorna `401 Unauthorized` y el frontend redirige a `/login`.
 
 **Postcondiciones:**
-- El actor queda autenticado con una sesión JWT válida y permisos acotados a su rol (`ADMINISTRADOR` o `CAJERO`).
+- El actor queda autenticado con una sesión JWT válida y permisos acotados a su rol (`ADMINISTRADOR`, `ENCARGADO_INVENTARIO` o `CAJERO`).
 
 ---
 
@@ -187,16 +198,16 @@ Además de las **8 fichas detalladas** de la Sección 5, los casos de uso comple
 | Campo | Descripción |
 | :--- | :--- |
 | **Código y Nombre** | `CU-04`: Gestionar productos, variantes, precios minorista/mayorista y stock |
-| **Actor principal** | `ADMINISTRADOR` (creación/edición); `CAJERO` (solo consulta) |
+| **Actor principal** | `ADMINISTRADOR` (creación/edición); `ENCARGADO_INVENTARIO` y `CAJERO` (solo consulta) |
 | **Requisitos asociados** | `RF-03`, `RF-04`, `RF-05`, `RF-06`, `RNF-01`, `RNF-04` |
 | **Reglas de negocio** | `RN-01`, `RN-02`, `RN-03`, `RN-12` |
 
 **Precondiciones:**
-1. El usuario está autenticado mediante JWT (`ADMINISTRADOR` para crear/editar; `CAJERO` para consultar).
+1. El usuario está autenticado mediante JWT (`ADMINISTRADOR` para crear/editar; `ENCARGADO_INVENTARIO` y `CAJERO` para consultar).
 2. Existe al menos una categoría y un producto base registrado (o se crea previamente en `CU-03`).
 
 **Flujo principal:**
-1. El `ADMINISTRADOR` ingresa al módulo de *Catálogo e Inventario* y selecciona un producto base.
+1. El `ADMINISTRADOR` ingresa al módulo de *Catálogo y Precios* y selecciona un producto base.
 2. Selecciona *Agregar variante* e ingresa atributos (ej. talla, color), código **SKU único**, **precio minorista** (USD), **precio mayorista** (USD) y **stock físico inicial**.
 3. El frontend valida que los campos obligatorios tengan formato válido (`precios > 0`, `stock físico >= 0`) y envía la solicitud a la API con el token JWT.
 4. El backend verifica el rol `ADMINISTRADOR`, valida que el SKU no esté duplicado y guarda la variante en PostgreSQL con `stock_reservado = 0`.
@@ -205,12 +216,12 @@ Además de las **8 fichas detalladas** de la Sección 5, los casos de uso comple
 
 **Flujos alternativos:**
 - **A1 (Edición de variante y precios):** El `ADMINISTRADOR` edita atributos o actualiza el precio minorista/mayorista de una variante existente. Los nuevos precios aplican únicamente a ventas y Planes Separe futuros.
-- **A2 (Consulta en solo lectura por Cajero):** El `CAJERO` consulta categorías, productos, variantes, precios minorista/mayorista y existencias reales (`disponible = físico - reservado`) en modo estrictamente de **solo lectura**, sin acceso a creación, edición ni eliminación.
+- **A2 (Consulta en solo lectura por Encargado de inventario o Cajero):** Tanto `ENCARGADO_INVENTARIO` como `CAJERO` consultan categorías, productos, variantes, precios minorista/mayorista y existencias reales (`disponible = físico - reservado`) en modo de **solo lectura**, sin poder crear productos ni modificar precios.
 
 **Flujos de error / excepción:**
 - **E1 (SKU duplicado):** El backend detecta violación de unicidad del SKU, responde `409 Conflict` y el frontend solicita ingresar un código distinto.
 - **E2 (Valores inválidos):** Precios `<= 0` o `stock físico < 0` son rechazados con `400 Bad Request`.
-- **E3 (Acceso no autorizado):** Si un `CAJERO` intenta crear o editar variantes/precios vía API, el backend retorna `403 Forbidden`.
+- **E3 (Acceso no autorizado):** Si un `ENCARGADO_INVENTARIO` o un `CAJERO` intenta crear productos/variantes o modificar precios vía API, el backend retorna `403 Forbidden`.
 
 **Postcondiciones:**
 - La variante queda persistida en PostgreSQL con SKU único, precios diferenciados y cálculo consistente de `stock disponible = stock físico - stock reservado`.

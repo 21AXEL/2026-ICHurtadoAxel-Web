@@ -1,19 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../services/apiClient';
-
-interface LocationState {
-  from?: {
-    pathname: string;
-  };
-}
+import { getHomeRouteForRole } from '../types/auth';
 
 export function LoginPage() {
-  const { login, isAuthenticated, sessionNotice, clearSessionNotice } = useAuth();
+  const { login, isAuthenticated, user, sessionNotice, clearSessionNotice } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
-  const state = location.state as LocationState | null;
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -21,8 +14,8 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (isAuthenticated) {
-    return <Navigate to="/inicio" replace />;
+  if (isAuthenticated && user) {
+    return <Navigate to={getHomeRouteForRole(user.rol)} replace />;
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -38,12 +31,9 @@ export function LoginPage() {
 
     setIsSubmitting(true);
     try {
-      await login({ username: trimmedUser, password });
+      const profile = await login({ username: trimmedUser, password });
       setPassword('');
-      const targetPath = state?.from?.pathname && state.from.pathname !== '/login'
-        ? state.from.pathname
-        : '/inicio';
-      navigate(targetPath, { replace: true });
+      navigate(getHomeRouteForRole(profile.rol), { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMessage(err.message);

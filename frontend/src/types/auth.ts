@@ -1,7 +1,47 @@
-export type RolUsuario = 'ADMINISTRADOR' | 'CAJERO';
+export type RolUsuario = 'ADMINISTRADOR' | 'ENCARGADO_INVENTARIO' | 'CAJERO';
 
 export function getRolLabel(rol: RolUsuario): string {
-  return rol === 'ADMINISTRADOR' ? 'Encargado de tienda' : 'Cajero';
+  switch (rol) {
+    case 'ADMINISTRADOR':
+      return 'Gerente / Dueño';
+    case 'ENCARGADO_INVENTARIO':
+      return 'Encargado de inventario';
+    case 'CAJERO':
+      return 'Cajero';
+  }
+}
+
+export function getHomeRouteForRole(rol: RolUsuario): string {
+  switch (rol) {
+    case 'ADMINISTRADOR':
+      return '/admin';
+    case 'CAJERO':
+      return '/cajero';
+    case 'ENCARGADO_INVENTARIO':
+      return '/inventario';
+  }
+}
+
+export function getRolePanelTitle(rol: RolUsuario): string {
+  switch (rol) {
+    case 'ADMINISTRADOR':
+      return 'Panel del Gerente';
+    case 'CAJERO':
+      return 'Panel del Cajero';
+    case 'ENCARGADO_INVENTARIO':
+      return 'Panel de Inventario';
+  }
+}
+
+export function getRolePillClass(rol: RolUsuario): string {
+  switch (rol) {
+    case 'ADMINISTRADOR':
+      return 'pill pill-admin';
+    case 'ENCARGADO_INVENTARIO':
+      return 'pill pill-inventory';
+    case 'CAJERO':
+      return 'pill pill-cashier';
+  }
 }
 
 export interface UsuarioProfile {

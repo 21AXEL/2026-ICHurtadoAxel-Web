@@ -22,7 +22,7 @@ El presente documento define y justifica las decisiones tecnológicas, el esquem
 | :--- | :--- | :--- |
 | **Lenguaje Backend** | **Java 21** | Lenguaje principal del servidor; ofrece tipado estático fuerte, estabilidad LTS, registros (*records*) para DTOs y rendimiento predecible en entorno local. |
 | **Framework Backend** | **Spring Boot 4.2** | Estandariza la exposición de la API REST, inyección de dependencias, validación de peticiones, manejo centralizado de excepciones y configuración por variables de entorno. |
-| **Seguridad Backend** | **Spring Security + JWT / RBAC** | Gestiona autenticación *stateless* con tokens JWT firmados, hashing de contraseñas (`BCrypt`), control de acceso por roles (`ADMINISTRADOR` y `CAJERO`) y verificación de usuario activo en cada solicitud. |
+| **Seguridad Backend** | **Spring Security + JWT / RBAC** | Gestiona autenticación *stateless* con tokens JWT firmados, hashing de contraseñas (`BCrypt`), control de acceso para los tres roles (`ADMINISTRADOR`, `ENCARGADO_INVENTARIO` y `CAJERO`) y verificación de usuario activo en cada solicitud. |
 | **Persistencia ORM** | **Spring Data JPA (Hibernate)** | Mapeo objeto-relacional, gestión declarativa de transacciones (`@Transactional`) y bloqueo pesimista sobre filas críticas de inventario, Plan Separe y caja. |
 | **Precisión Monetaria** | **`BigDecimal` (Java) / `NUMERIC(12,2)` (SQL)** | Representación exacta en dólares estadounidenses (USD) para precios minoristas/mayoristas, subtotales, abonos, saldos pendientes y arqueo por denominaciones. |
 | **Base de Datos** | **PostgreSQL** | Motor relacional con cumplimiento estricto **ACID**, integridad referencial (`FOREIGN KEY`), unicidad (`UNIQUE`) y restricciones `CHECK` a nivel de esquema. |
@@ -38,7 +38,7 @@ El presente documento define y justifica las decisiones tecnológicas, el esquem
 
 ### 3.1 Backend: Java 21, Spring Boot 4.2, Spring Security (JWT/RBAC) y JPA
 - **Java 21 + Spring Boot 4.2:** Constituye un estándar maduro en entornos académicos y empresariales para construir APIs REST robustas con mínima configuración repetitiva. Permite estructurar reglas de negocio críticas —como el cálculo `stock disponible = stock físico - stock reservado` y la separación entre Plan Separe `PAGADO` y `ENTREGADO`— en servicios encapsulados y fácilmente verificables mediante pruebas automatizadas (`RNF-07`).
-- **Spring Security con JWT y RBAC:** El esquema *stateless* basado en tokens **JWT** desacopla la sesión del cliente React respecto al servidor, protegiendo todas las rutas de negocio según los roles **`ADMINISTRADOR`** y **`CAJERO`** (`RF-03`, `RNF-01`). Adicionalmente, para cumplir con el criterio de seguridad definido en `docs/03_casos_de_uso.md`, el filtro de autenticación JWT consulta el estado del usuario en la base de datos (o mecanismo equivalente en servidor) en cada petición protegida, impidiendo que un usuario desactivado por el administrador continúe operando aunque su token JWT aún no haya expirado.
+- **Spring Security con JWT y RBAC:** El esquema *stateless* basado en tokens **JWT** desacopla la sesión del cliente React respecto al servidor, protegiendo todas las rutas de negocio según los tres roles **`ADMINISTRADOR`** (*Gerente/Dueño*), **`ENCARGADO_INVENTARIO`** y **`CAJERO`** (`RF-03`, `RNF-01`). Adicionalmente, para cumplir con el criterio de seguridad definido en `docs/03_casos_de_uso.md`, el filtro de autenticación JWT consulta el estado del usuario en la base de datos en cada petición protegida, impidiendo que un usuario desactivado continúe operando aunque su token JWT aún no haya expirado.
 - **Spring Data JPA:** Simplifica las operaciones CRUD de catálogo, clientes y consultas filtradas, al tiempo que permite utilizar transacciones declarativas (`@Transactional`) y bloqueos pesimistas (`PESSIMISTIC_WRITE`) sobre variantes y apartados durante operaciones concurrentes en mostrador (`RNF-02`).
 
 ### 3.2 Frontend: React, Vite y TypeScript
@@ -111,12 +111,12 @@ Para mantener el código ordenado y comprensible en un desarrollo individual:
 
 - **Backend (Spring Boot 4.2 — Arquitectura en capas):**
   - `controller`: Recepción de peticiones HTTP, validación sintáctica de DTOs y respuestas REST estandarizadas.
-  - `security`: Generación/validación de JWT, verificación de estado activo del usuario y control RBAC (`ADMINISTRADOR` / `CAJERO`).
-  - `service`: Lógica transaccional de negocio (`@Transactional`), reglas de stock (`disponible = físico - reservado`), flujo `ACTIVO → PAGADO → ENTREGADO` de Plan Separe, cálculo de arqueo USD y emisión de comprobantes PDF.
-  - `repository`: Interfaces Spring Data JPA, consultas filtradas y bloqueos pesimistas en PostgreSQL.
+  - `security`: Generación/validación de JWT, verificación de estado activo del usuario y control RBAC (`ADMINISTRADOR` / `ENCARGADO_INVENTARIO` / `CAJERO`).
+  - `service`: Lógica transaccional de negocio (`@Transactional`), reglas de stock (`disponible = físico - reservado`), flujo `ACTIVO → PAGADO → ENTREGADO` de Plan Separe, cálculo de arqueo USD, agregaciones del panel gerencial/metas mensuales y emisión de comprobantes PDF.
+  - `repository`: Interfaces Spring Data JPA, consultas agregadas para analíticas y bloqueos pesimistas en PostgreSQL.
   - `domain` / `entity` y `dto`: Entidades relacionales mapeadas y contratos de entrada/salida desacoplados.
 - **Frontend (React + TypeScript — Estructura modular):**
-  - `pages`: Pantallas por flujo (`Login`, `POS`, `Catalogo`, `Clientes`, `PlanSepare`, `Caja`, `Usuarios`).
+  - `pages`: Pantallas por flujo (`Login`, `AnaliticasGerente`, `POS`, `CatalogoInventario`, `Clientes`, `PlanSepare`, `Caja`, `Usuarios`).
   - `components`: Componentes reutilizables (buscador de variantes, grilla de denominaciones USD, visor/descarga de PDF, rutas protegidas por rol).
   - `services`: Cliente HTTP centralizado hacia `/api` con adjunción automática del token JWT y manejo de errores `401`/`403`.
   - `types` y `context`: Interfaces TypeScript alineadas a los DTOs y estado global de sesión autenticado.
@@ -135,4 +135,5 @@ Dado que **ComercialPOS** es un proyecto académico de **autoría individual** c
 | **Brokers de mensajería (Kafka / RabbitMQ) o caché distribuida (Redis)** | **Transacciones directas ACID en PostgreSQL** | Para el volumen transaccional esperado de un punto de venta local, PostgreSQL permite plantear como **objetivo de rendimiento medible** respuestas inferiores a 1 segundo (`RNF-05`) —sujeto a verificación en pruebas de desempeño y al hardware del comercio, no como garantía absoluta—, evitando sincronizaciones de caché que puedan desfasar el stock real. |
 | **APIs complejas (GraphQL / gRPC)** | **API REST JSON estándar + PDF binario** | Encaja nativamente con Spring Boot, React y el proxy `/api` de Nginx, facilitando pruebas directas y depuración. |
 | **Generación de PDF en cliente únicamente** | **Generación controlada en Backend** | Centraliza el formato oficial interno, garantiza consistencia con los totales calculados en `BigDecimal` y asegura que cada comprobante refleje datos persistidos y la leyenda no tributaria SRI. |
+| **Herramientas BI externas / Data Warehouse** | **Consultas SQL agregadas en PostgreSQL + tabla `metas_mensuales`** | Permite ofrecer el panel gerencial completo (ventas diarias/mensuales, ventas por cajero, productos más vendidos, cumplimiento de metas, efectivo vs. transferencias, abonos separados y pérdidas por daños) sin infraestructura adicional, manteniendo viabilidad en 8 semanas. |
 

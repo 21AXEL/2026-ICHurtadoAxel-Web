@@ -1,0 +1,298 @@
+package com.comercialpos.service;
+
+import com.comercialpos.domain.entity.Categoria;
+import com.comercialpos.domain.entity.Producto;
+import com.comercialpos.domain.entity.VarianteProducto;
+import com.comercialpos.dto.catalogo.CategoriaRequest;
+import com.comercialpos.dto.catalogo.CategoriaResponse;
+import com.comercialpos.dto.catalogo.ProductoRequest;
+import com.comercialpos.dto.catalogo.ProductoResponse;
+import com.comercialpos.dto.catalogo.VarianteRequest;
+import com.comercialpos.dto.catalogo.VarianteResponse;
+import com.comercialpos.exception.BusinessConflictException;
+import com.comercialpos.exception.BusinessValidationException;
+import com.comercialpos.exception.ResourceNotFoundException;
+import com.comercialpos.repository.CategoriaRepository;
+import com.comercialpos.repository.ProductoRepository;
+import com.comercialpos.repository.VarianteProductoRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+@Service
+public class CatalogoService {
+
+    public static final String ATRIBUTO_POR_DEFECTO = "Estándar";
+
+    private final CategoriaRepository categoriaRepository;
+    private final ProductoRepository productoRepository;
+    private final VarianteProductoRepository varianteRepository;
+
+    public CatalogoService(
+            CategoriaRepository categoriaRepository,
+            ProductoRepository productoRepository,
+            VarianteProductoRepository varianteRepository
+    ) {
+        this.categoriaRepository = categoriaRepository;
+        this.productoRepository = productoRepository;
+        this.varianteRepository = varianteRepository;
+    }
+
+    // =========================================================================
+    // CATEGORIAS
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<CategoriaResponse> listarCategorias(boolean soloActivas) {
+        List<Categoria> categorias = soloActivas
+                ? categoriaRepository.findByActivaTrueOrderByNombreAsc()
+                : categoriaRepository.findAllByOrderByNombreAsc();
+        return categorias.stream()
+                .map(CategoriaResponse::fromEntity)
+                .toList();
+    }
+
+    @Transactional
+    public CategoriaResponse crearCategoria(CategoriaRequest request) {
+        String nombre = normalizeRequiredText(request.nombre(), "El nombre de la categoría es obligatorio", 2, 80);
+        if (categoriaRepository.existsByNombreIgnoreCase(nombre)) {
+            throw new BusinessConflictException("Ya existe una categoría con el nombre '" + nombre + "'");
+        }
+        boolean activa = request.activa() == null || request.activa();
+        Categoria saved = categoriaRepository.save(new Categoria(nombre, activa));
+        return CategoriaResponse.fromEntity(saved);
+    }
+
+    @Transactional
+    public CategoriaResponse actualizarCategoria(Long id, CategoriaRequest request) {
+        Categoria categoria = categoriaRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Categoría no encontrada con id " + id));
+
+        String nombre = normalizeRequiredText(request.nombre(), "El nombre de la categoría es obligatorio", 2, 80);
+        if (categoriaRepository.existsByNombreIgnoreCaseAndIdNot(nombre, id)) {
+            throw new BusinessConflictException("Ya existe otra categoría con el nombre '" + nombre + "'");
+        }
+
+        categoria.setNombre(nombre);
+        if (request.activa() != null) {
+            categoria.setActiva(request.activa());
+        }
+        Categoria saved = categoriaRepository.save(categoria);
+        return CategoriaResponse.fromEntity(saved);
+    }
+
+    // =========================================================================
+    // PRODUCTOS
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<ProductoResponse> listarProductos(Long categoriaId, boolean soloActivos, String query) {
+        String filtro = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<Producto> productos = productoRepository.findAllByOrderByNombreAsc().stream()
+                .filter(p -> categoriaId == null || p.getCategoria().getId().equals(categoriaId))
+                .filter(p -> !soloActivos || p.isActivo())
+                .filter(p -> filtro.isEmpty()
+                        || p.getNombre().toLowerCase(Locale.ROOT).contains(filtro)
+                        || (p.getDescripcion() != null && p.getDescripcion().toLowerCase(Locale.ROOT).contains(filtro)))
+                .toList();
+
+        Map<Long, List<VarianteResponse>> variantesPorProducto = varianteRepository.findAllByOrderByIdAsc().stream()
+                .map(VarianteResponse::fromEntity)
+                .collect(Collectors.groupingBy(VarianteResponse::productoId));
+
+        return productos.stream()
+                .map(p -> ProductoResponse.fromEntity(
+                        p,
+                        variantesPorProducto.getOrDefault(p.getId(), Collections.emptyList())
+                ))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ProductoResponse obtenerProducto(Long id) {
+        Producto producto = productoRepository.findWithCategoriaById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Producto no encontrado con id " + id));
+        List<VarianteResponse> variantes = varianteRepository.findByProductoIdOrderByIdAsc(id).stream()
+                .map(VarianteResponse::fromEntity)
+                .toList();
+        return ProductoResponse.fromEntity(producto, variantes);
+    }
+
+    @Transactional
+    public ProductoResponse crearProducto(ProductoRequest request) {
+        Categoria categoria = categoriaRepository.findById(request.categoriaId())
+                .orElseThrow(() -> new ResourceNotFoundException("Categoría no encontrada con id " + request.categoriaId()));
+
+        if (!categoria.isActiva()) {
+            throw new BusinessValidationException("No se puede asignar un producto a una categoría inactiva");
+        }
+
+        String nombre = normalizeRequiredText(request.nombre(), "El nombre del producto es obligatorio", 2, 150);
+        String descripcion = normalizeOptionalText(request.descripcion());
+        boolean activo = request.activo() == null || request.activo();
+
+        Producto saved = productoRepository.save(new Producto(categoria, nombre, descripcion, activo));
+        return ProductoResponse.fromEntity(saved, Collections.emptyList());
+    }
+
+    @Transactional
+    public ProductoResponse actualizarProducto(Long id, ProductoRequest request) {
+        Producto producto = productoRepository.findWithCategoriaById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Producto no encontrado con id " + id));
+
+        Categoria categoria = categoriaRepository.findById(request.categoriaId())
+                .orElseThrow(() -> new ResourceNotFoundException("Categoría no encontrada con id " + request.categoriaId()));
+
+        if (!categoria.isActiva() && !categoria.getId().equals(producto.getCategoria().getId())) {
+            throw new BusinessValidationException("No se puede reasignar el producto a una categoría inactiva");
+        }
+
+        String nombre = normalizeRequiredText(request.nombre(), "El nombre del producto es obligatorio", 2, 150);
+        String descripcion = normalizeOptionalText(request.descripcion());
+
+        producto.setCategoria(categoria);
+        producto.setNombre(nombre);
+        producto.setDescripcion(descripcion);
+        if (request.activo() != null) {
+            producto.setActivo(request.activo());
+        }
+
+        Producto saved = productoRepository.save(producto);
+        List<VarianteResponse> variantes = varianteRepository.findByProductoIdOrderByIdAsc(saved.getId()).stream()
+                .map(VarianteResponse::fromEntity)
+                .toList();
+        return ProductoResponse.fromEntity(saved, variantes);
+    }
+
+    // =========================================================================
+    // VARIANTES (sin modificacion directa de stock desde el catalogo)
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<VarianteResponse> listarVariantes(Long productoId, boolean soloActivas, String query) {
+        String filtro = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<VarianteProducto> base = productoId != null
+                ? varianteRepository.findByProductoIdOrderByIdAsc(productoId)
+                : varianteRepository.findAllByOrderByIdAsc();
+
+        return base.stream()
+                .filter(v -> !soloActivas || v.isActivo())
+                .filter(v -> filtro.isEmpty()
+                        || v.getSku().toLowerCase(Locale.ROOT).contains(filtro)
+                        || v.getAtributo().toLowerCase(Locale.ROOT).contains(filtro)
+                        || v.getProducto().getNombre().toLowerCase(Locale.ROOT).contains(filtro))
+                .map(VarianteResponse::fromEntity)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<VarianteResponse> listarVariantesPorProducto(Long productoId) {
+        if (!productoRepository.existsById(productoId)) {
+            throw new ResourceNotFoundException("Producto no encontrado con id " + productoId);
+        }
+        return varianteRepository.findByProductoIdOrderByIdAsc(productoId).stream()
+                .map(VarianteResponse::fromEntity)
+                .toList();
+    }
+
+    @Transactional
+    public VarianteResponse crearVariante(Long productoId, VarianteRequest request) {
+        Producto producto = productoRepository.findWithCategoriaById(productoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Producto no encontrado con id " + productoId));
+
+        String sku = normalizeRequiredText(request.sku(), "El SKU es obligatorio", 2, 60);
+        if (varianteRepository.existsBySkuIgnoreCase(sku)) {
+            throw new BusinessConflictException("El SKU '" + sku + "' ya se encuentra registrado");
+        }
+
+        String atributo = normalizeAtributo(request.atributo());
+        BigDecimal precioMinorista = normalizePrice(request.precioMinorista(), "precio minorista");
+        BigDecimal precioMayorista = normalizePrice(request.precioMayorista(), "precio mayorista");
+        boolean activo = request.activo() == null || request.activo();
+
+        // Stock siempre inicia en 0; las entradas y ajustes se registran desde el modulo de inventario.
+        VarianteProducto variante = new VarianteProducto(
+                producto,
+                sku,
+                atributo,
+                precioMinorista,
+                precioMayorista,
+                activo
+        );
+        VarianteProducto saved = varianteRepository.save(variante);
+        return VarianteResponse.fromEntity(saved);
+    }
+
+    @Transactional
+    public VarianteResponse actualizarVariante(Long id, VarianteRequest request) {
+        VarianteProducto variante = varianteRepository.findWithProductoById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Variante no encontrada con id " + id));
+
+        String sku = normalizeRequiredText(request.sku(), "El SKU es obligatorio", 2, 60);
+        if (varianteRepository.existsBySkuIgnoreCaseAndIdNot(sku, id)) {
+            throw new BusinessConflictException("El SKU '" + sku + "' ya pertenece a otra variante");
+        }
+
+        String atributo = normalizeAtributo(request.atributo());
+        BigDecimal precioMinorista = normalizePrice(request.precioMinorista(), "precio minorista");
+        BigDecimal precioMayorista = normalizePrice(request.precioMayorista(), "precio mayorista");
+
+        // No se modifica stockFisico ni stockReservado desde el catalogo.
+        variante.setSku(sku);
+        variante.setAtributo(atributo);
+        variante.setPrecioMinorista(precioMinorista);
+        variante.setPrecioMayorista(precioMayorista);
+        if (request.activo() != null) {
+            variante.setActivo(request.activo());
+        }
+
+        VarianteProducto saved = varianteRepository.save(variante);
+        return VarianteResponse.fromEntity(saved);
+    }
+
+    private String normalizeRequiredText(String raw, String message, int min, int max) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessValidationException(message);
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() < min || trimmed.length() > max) {
+            throw new BusinessValidationException(
+                    "El campo debe tener entre " + min + " y " + max + " caracteres"
+            );
+        }
+        return trimmed;
+    }
+
+    private String normalizeOptionalText(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw.trim();
+    }
+
+    private String normalizeAtributo(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return ATRIBUTO_POR_DEFECTO;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > 120) {
+            throw new BusinessValidationException("El atributo no puede superar 120 caracteres");
+        }
+        return trimmed;
+    }
+
+    private BigDecimal normalizePrice(BigDecimal raw, String label) {
+        if (raw == null || raw.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessValidationException("El " + label + " debe ser mayor a 0");
+        }
+        return raw.setScale(2, RoundingMode.HALF_UP);
+    }
+}
+

@@ -20,7 +20,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isVerifying: boolean;
   sessionNotice: string | null;
-  login: (credentials: LoginRequest) => Promise<void>;
+  login: (credentials: LoginRequest) => Promise<UsuarioProfile>;
   refreshProfile: () => Promise<UsuarioProfile>;
   logout: (notice?: string) => void;
   clearSessionNotice: () => void;
@@ -59,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const login = useCallback(async (credentials: LoginRequest): Promise<void> => {
+  const login = useCallback(async (credentials: LoginRequest): Promise<UsuarioProfile> => {
     setSessionNotice(null);
     const loginResult = await loginWithCredentials(credentials);
     setInMemoryToken(loginResult.token);
@@ -68,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Confirma la sesion autenticada directamente con GET /api/auth/me
       const verifiedProfile = await fetchAuthenticatedProfile();
       setUser(verifiedProfile);
+      return verifiedProfile;
     } catch (err) {
       setInMemoryToken(null);
       setUser(null);

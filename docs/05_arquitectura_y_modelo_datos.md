@@ -78,7 +78,7 @@ El backend se organiza en una arquitectura por capas pragmática (evitando sobre
 ```mermaid
 flowchart TD
     REQ["Peticion HTTP (/api/*)"] --> FILT["JwtAuthenticationFilter (Valida firma JWT + Estado ACTIVO en BD)"]
-    FILT --> RBAC["Spring Security RBAC (ADMINISTRADOR / CAJERO)"]
+    FILT --> RBAC["Spring Security RBAC (ADMINISTRADOR / ENCARGADO_INVENTARIO / CAJERO)"]
     RBAC --> CTRL["Capa Controller (@RestController + Validacion DTO)"]
     CTRL --> SERV["Capa Service (@Transactional + Reglas de Negocio)"]
     SERV --> PDF["Componente PDF (Comprobantes internos no SRI)"]
@@ -99,7 +99,7 @@ La dependencia fluye de arriba hacia abajo (`Controller → Service → Reposito
 
 | Capa | Responsabilidad principal | Depende de | Prohibiciones arquitectónicas |
 | :--- | :--- | :--- | :--- |
-| **Security (`JwtFilter` / RBAC)** | Validar firma/expiración del JWT, **verificar en BD que el usuario siga `ACTIVO`**, cargar contexto de seguridad y exigir rol (`ADMINISTRADOR` o `CAJERO`). | `UsuarioRepository` (o servicio de lectura de usuario), configuración JWT. | No contiene lógica comercial de ventas, stock ni caja. |
+| **Security (`JwtFilter` / RBAC)** | Validar firma/expiración del JWT, **verificar en BD que el usuario siga `ACTIVO`**, cargar contexto de seguridad y exigir rol (`ADMINISTRADOR`, `ENCARGADO_INVENTARIO` o `CAJERO`). | `UsuarioRepository` (o servicio de lectura de usuario), configuración JWT. | No contiene lógica comercial de ventas, stock ni caja. |
 | **Controller (`@RestController`)** | Recibir DTOs de entrada, aplicar validaciones sintácticas (`@Valid`), delegar al `Service`, devolver códigos HTTP semánticos (`200`, `201`, `200 PDF`) y DTOs de salida. | `Service`, DTOs. | No invoca `Repository` directamente, no abre transacciones ni calcula reglas de negocio. |
 | **Service (`@Service`)** | Ejecutar la lógica de negocio dentro de límites `@Transactional`, calcular en `BigDecimal`, validar reglas (`stock disponible = físico - reservado`, flujo `ACTIVO → PAGADO → ENTREGADO`, separación `EFECTIVO`/`TRANSFERENCIA`), invocar bloqueos pesimistas y generar PDFs. | `Repository`, `PdfService`, otros `Service` de dominio si aplica. | No manipula objetos HTTP (`HttpServletRequest` / `ResponseEntity`). |
 | **Repository (`JpaRepository`)** | Ejecutar consultas SQL/JPQL y proveer métodos con `@Lock(LockModeType.PESSIMISTIC_WRITE)` sobre filas críticas (`Variante`, `PlanSepare`, `SesionCaja`). | `Entity`, Spring Data JPA. | No contiene reglas de negocio ni lógica de presentación. |
@@ -125,7 +125,7 @@ El backend implementa un manejador global mediante **`@RestControllerAdvice`** (
 | :--- | :--- | :--- |
 | **`400 Bad Request`** | `MethodArgumentNotValidException` / `BusinessValidationException` | Monto `<= 0`, abono mayor al saldo pendiente, denominaciones negativas, venta sin caja abierta, monto en efectivo menor al total. |
 | **`401 Unauthorized`** | `AuthenticationException` / JWT inválido, expirado o **usuario desactivado** | Credenciales erróneas en login, token expirado o usuario desactivado por el administrador aunque su JWT no haya vencido. |
-| **`403 Forbidden`** | `AccessDeniedException` | Usuario con rol `CAJERO` intentando crear usuarios, editar precios o ajustar inventario físico. |
+| **`403 Forbidden`** | `AccessDeniedException` | `CAJERO` intentando modificar productos/precios o inventario manualmente, o `ENCARGADO_INVENTARIO` intentando crear productos, editar precios, operar ventas/caja o acceder a empleados/analíticas/metas. |
 | **`404 Not Found`** | `ResourceNotFoundException` | Producto, variante, cliente, Plan Separe o sesión de caja inexistente. |
 | **`409 Conflict`** | `BusinessConflictException` / `DataIntegrityViolationException` / bloqueo de concurrencia | SKU o cédula duplicada, stock disponible insuficiente al confirmar, caja ya abierta/cerrada, intento de abonar Plan Separe en estado `PAGADO` o entregar uno en `ACTIVO`. |
 | **`500 Internal Server Error`** | `Exception` no controlada | Error inesperado de infraestructura o generación PDF (registrado en logs internos del servidor, mensaje genérico al usuario). |
@@ -138,7 +138,7 @@ El backend implementa un manejador global mediante **`@RestControllerAdvice`** (
 
 ```mermaid
 sequenceDiagram
-    actor U as Usuario (Admin / Cajero)
+    actor U as Usuario (Gerente / Inventario / Cajero)
     participant UI as React SPA
     participant NG as Nginx (/api)
     participant AC as AuthController
@@ -342,6 +342,7 @@ El siguiente diagrama representa las entidades conceptuales del dominio, sus rel
 Reglas conceptuales clave del modelo:
 - **Creación vs. comercialización de productos:** Un `PRODUCTO` puede crearse inicialmente sin variantes (`0..N`) durante su registro en catálogo, pero **solo puede comercializarse** (en `VENTA` o `PLAN_SEPARE`) a través de una `VARIANTE_PRODUCTO` activa con SKU, precios y stock válido.
 - **Trazabilidad entre caja, ventas y abonos:** Todo cobro generado por una `VENTA` o por un `ABONO_PLAN_SEPARE` produce un `MOVIMIENTO_CAJA` vinculado directamente a la `SESION_CAJA` activa y a la operación origen (`VENTA` o `ABONO_PLAN_SEPARE`), discriminando explícitamente el `medio_pago` (`EFECTIVO` o `TRANSFERENCIA`) para garantizar auditoría bidireccional y conciliación exacta en el arqueo físico USD.
+- **Analíticas gerenciales y metas mensuales (sin doble contabilización):** El panel del **Gerente/Dueño (`ADMINISTRADOR`)** agrega ingresos brutos de `VENTA` (nunca presentados como ganancias netas), separa el recaudo de `ABONO_PLAN_SEPARE` para evitar doble contabilización, consulta pérdidas por productos dañados en `AJUSTE_INVENTARIO` (no contabilizadas como ventas) y calcula el porcentaje de cumplimiento frente a `META_MENSUAL`.
 
 ```mermaid
 erDiagram
@@ -466,10 +467,19 @@ erDiagram
         fecha_hora fecha
     }
 
+    META_MENSUAL {
+        identificador id
+        entero anio
+        entero mes
+        decimal monto_objetivo
+        fecha_hora actualizado_en
+    }
+
     CATEGORIA ||--o{ PRODUCTO : "agrupa"
     PRODUCTO ||--o{ VARIANTE_PRODUCTO : "posee (0..N; >=1 para vender)"
     USUARIO ||--o{ AJUSTE_INVENTARIO : "registra"
     VARIANTE_PRODUCTO ||--o{ AJUSTE_INVENTARIO : "recibe"
+    USUARIO ||--o{ META_MENSUAL : "configura"
 
     USUARIO ||--o{ SESION_CAJA : "abre y cierra"
     SESION_CAJA ||--o{ ARQUEO_DENOMINACION : "desglosa"
@@ -498,7 +508,7 @@ erDiagram
 
 | Elemento arquitectónico | Requisitos que satisface | Mecanismo de cumplimiento |
 | :--- | :--- | :--- |
-| **Filtro JWT + verificación de estado activo + RBAC** | `RF-01`, `RF-02`, `RF-03`, `RNF-01` | Emisión de JWT firmado, `BCrypt`, consulta de `activo = true` en cada petición y restricciones por rol (`ADMINISTRADOR` / `CAJERO`). |
+| **Filtro JWT + verificación de estado activo + RBAC** | `RF-01`, `RF-02`, `RF-03`, `RNF-01` | Emisión de JWT firmado, `BCrypt`, consulta de `activo = true` en cada petición y restricciones para los tres roles (`ADMINISTRADOR`, `ENCARGADO_INVENTARIO`, `CAJERO`). |
 | **Catálogo por variantes y cálculo de inventario** | `RF-04`, `RF-05`, `RF-06`, `RF-07`, `RNF-04` | Entidades `PRODUCTO` (creación permitida con `0..N` variantes) y `VARIANTE_PRODUCTO` (obligatoria para comercializar) con SKU único, tarifas minorista/mayorista y `stock disponible = stock físico - stock reservado`. |
 | **Transacciones `@Transactional` + bloqueo pesimista** | `RF-09`, `RF-12`, `RF-13`, `RF-14`, `RNF-02` | Bloqueo `PESSIMISTIC_WRITE` ordenado sobre variantes, apartados y caja para evitar sobreventa, doble reserva y abonos concurrentes. |
 | **Máquina de estados del Plan Separe (`ACTIVO → PAGADO → ENTREGADO`)** | `RF-12`, `RF-13`, `RF-14`, `RF-15`, `RF-16` | Reserva en `stock_reservado` al crear; paso a `PAGADO` al llegar saldo a `0.00` sin tocar `stock_fisico`; descuento de ambos stocks solo al confirmar entrega física. |
@@ -506,4 +516,5 @@ erDiagram
 | **Componente `PdfService` en Backend** | `RF-21`, `RF-22`, `RF-23`, `RNF-05` | Generación centralizada de comprobantes internos con numeración secuencial y leyenda no tributaria SRI. |
 | **Docker Compose (3 contenedores) + Nginx proxy `/api`** | `RNF-03`, `RNF-05`, `RNF-06`, `RNF-08` | Despliegue local reproducible en PC o LAN sin internet externo, volumen persistente en PostgreSQL y enrutamiento unificado vía Nginx. |
 | **`GlobalExceptionHandler` y arquitectura en capas** | `RNF-06`, `RNF-07` | Respuestas JSON uniformes y separación clara entre `Controller`, `Service`, `Repository` y `Entity` para pruebas unitarias y de integración. |
+| **Módulo de analíticas gerenciales y metas mensuales** | `RF-24`, `RF-25`, `RNF-05` | Consultas agregadas SQL en PostgreSQL sobre `ventas`, `detalles_venta`, `abonos_plan_separe`, `ajustes_inventario` y `metas_mensuales` (futura migración Flyway `V2`), separando efectivo/transferencias, aislando abonos para evitar doble contabilización y reportando ventas brutas (no ganancias netas). |
 

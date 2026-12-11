@@ -37,8 +37,29 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
-                        .requestMatchers("/api/admin/**").hasRole("ADMINISTRADOR")
-                        .requestMatchers("/api/**").hasAnyRole("ADMINISTRADOR", "CAJERO")
+                        .requestMatchers(HttpMethod.GET, "/api/auth/me")
+                                .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO", "CAJERO")
+
+                        // Gerente / Dueno (ADMINISTRADOR): empleados, analiticas, metas y rutas administrativas
+                        .requestMatchers("/api/admin/**", "/api/usuarios/**", "/api/analiticas/**", "/api/metas/**")
+                                .hasRole("ADMINISTRADOR")
+
+                        // Catalogo (productos, variantes y precios): lectura para los 3 roles; creacion/edicion exclusiva ADMINISTRADOR
+                        .requestMatchers(HttpMethod.GET, "/api/categorias/**", "/api/productos/**", "/api/variantes/**")
+                                .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO", "CAJERO")
+                        .requestMatchers("/api/categorias/**", "/api/productos/**", "/api/variantes/**")
+                                .hasRole("ADMINISTRADOR")
+
+                        // Inventario (entradas, correcciones y bajas por danos): ENCARGADO_INVENTARIO y ADMINISTRADOR
+                        .requestMatchers("/api/inventario/**")
+                                .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO")
+
+                        // Operaciones comerciales y caja (ventas, clientes, Plan Separe, caja): CAJERO y ADMINISTRADOR
+                        .requestMatchers("/api/ventas/**", "/api/clientes/**", "/api/planes-separe/**", "/api/caja/**")
+                                .hasAnyRole("ADMINISTRADOR", "CAJERO")
+
+                        .requestMatchers("/api/**")
+                                .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO", "CAJERO")
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex

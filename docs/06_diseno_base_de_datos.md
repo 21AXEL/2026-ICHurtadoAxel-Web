@@ -275,7 +275,7 @@ Unidades comercializables con SKU, precios diferenciados y control estricto de i
 | `activo` | `BOOLEAN` | `NOT NULL` | `DEFAULT TRUE` | Estado lógico de la variante. |
 
 ### 3.5 Tabla `ajustes_inventario`
-Bitácora reutilizada para **entradas de mercancía, ajustes de stock físico y bajas por prendas dañadas** ejecutados exclusivamente por el **Encargado de tienda (`ADMINISTRADOR`)** (`RF-07`, `RN-13`). Las prendas dañadas se registran con `cantidad_ajuste < 0`, motivo, responsable (`usuario_id`) y `fecha`, sin contabilizarse como ventas y sin afectar unidades reservadas (`stock_nuevo >= stock_reservado`).
+Bitácora utilizada para **entradas de mercancía, correcciones justificadas de stock físico y bajas por productos dañados** ejecutados por **`ENCARGADO_INVENTARIO`** y **`ADMINISTRADOR`** (cuando corresponda) (`RF-07`, `RN-13`). Las bajas por daños se registran con `cantidad_ajuste < 0`, motivo, responsable (`usuario_id`) y `fecha`, sin contabilizarse como ventas y sin afectar unidades reservadas (`stock_nuevo >= stock_reservado`). *(En la migración `V2`, Sección 7, se agrega la columna `tipo_ajuste` para tipificar con exactitud las bajas por daño en el panel gerencial).*
 
 | Columna | Tipo SQL | Nulabilidad | Restricciones / Default | Descripción |
 | :--- | :--- | :--- | :--- | :--- |
@@ -710,12 +710,69 @@ COMMIT;
 
 | Requisitos | Tablas y mecanismos físicos de PostgreSQL que los garantizan |
 | :--- | :--- |
-| **`RF-01`, `RF-02`, `RF-03`, `RNF-01`** | `usuarios` (`username UNIQUE`, `password_hash` para `BCrypt`, `CHECK` en `rol` `ADMINISTRADOR`/`CAJERO`, `activo` verificado por el filtro JWT en cada petición). |
-| **`RF-04`, `RF-05`, `RF-06`, `RF-07`** | `categorias`, `productos`, `variantes_producto` (`sku UNIQUE`, `precio_minorista > 0`, `precio_mayorista > 0`, `stock_disponible` generado como `stock_fisico - stock_reservado`) y `ajustes_inventario`. |
+| **`RF-01`, `RF-02`, `RF-03`, `RNF-01`** | `usuarios` (`username UNIQUE`, `password_hash` para `BCrypt`, `CHECK` en `rol` ampliado en `V2` a `ADMINISTRADOR`/`ENCARGADO_INVENTARIO`/`CAJERO`, `activo` verificado por el filtro JWT en cada petición). |
+| **`RF-04`, `RF-05`, `RF-06`, `RF-07`** | `categorias`, `productos`, `variantes_producto` (`sku UNIQUE`, `precio_minorista > 0`, `precio_mayorista > 0`, `stock_disponible` generado como `stock_fisico - stock_reservado`) y `ajustes_inventario` (`tipo_ajuste` en `V2`). |
 | **`RF-08`** | `clientes` (`identificacion UNIQUE`, `es_consumidor_final` para distinguir venta rápida de mostrador vs. cliente obligatorio en Plan Separe). |
 | **`RF-09`, `RF-10`, `RF-11`, `RF-21`** | `ventas` (`numero_comprobante UNIQUE` vía `seq_comprobante_venta`, `medio_pago` único por operación sujeto a `PD-06`, `sesion_caja_id`) y `detalles_venta` (snapshot histórico de `tarifa_aplicada`, `precio_unitario` y `subtotal`). |
 | **`RF-12`, `RF-13`, `RF-14`, `RF-15`, `RF-16`, `RF-22`** | `planes_separe` (`seq_comprobante_plan_separe`, `ACTIVO → PAGADO → ENTREGADO`, `chk_plan_estado_saldo`, `chk_plan_entrega_trazable`), `detalles_plan_separe` (precios históricos) y `abonos_plan_separe` (`seq_comprobante_abono`). |
-| **`RF-17`, `RF-18`, `RF-19`, `RF-20`, `RF-23`, `RF-24`** | `sesiones_caja` (índice único parcial `uq_sesion_caja_abierta_usuario`), `movimientos_caja` (`chk_movimiento_trazabilidad`, separación `EFECTIVO` vs. `TRANSFERENCIA`) y `arqueos_denominacion` (`chk_arqueo_combinacion_usd` para combinaciones válidas USD y `chk_arqueo_subtotal` para `subtotal = valor_denominacion * cantidad`). |
+| **`RF-17`, `RF-18`, `RF-19`, `RF-20`, `RF-23`** | `sesiones_caja` (índice único parcial `uq_sesion_caja_abierta_usuario`), `movimientos_caja` (`chk_movimiento_trazabilidad`, separación `EFECTIVO` vs. `TRANSFERENCIA`) y `arqueos_denominacion` (`chk_arqueo_combinacion_usd` para combinaciones válidas USD y `chk_arqueo_subtotal` para `subtotal = valor_denominacion * cantidad`). |
+| **`RF-24`, `RF-25`** | Consultas SQL agregadas sobre `ventas`, `detalles_venta`, `abonos_plan_separe` (separados de ventas para evitar doble contabilización), `ajustes_inventario` (`tipo_ajuste = 'BAJA_DANO'`) y nueva tabla `metas_mensuales` (futura migración `V2`). |
 | **`RNF-02`, `RNF-04`** | Restricciones `CHECK`, `UNIQUE`, `NOT NULL`, `ON DELETE RESTRICT` en todas las FKs, `NUMERIC(12,2)` en todos los importes y compatibilidad con `@Transactional` + `SELECT ... FOR UPDATE`. |
-| **`RNF-03`, `RNF-05`, `RNF-08`** | Esquema autocontenido de 14 tablas en PostgreSQL dockerizado con volumen persistente, índices justificados para consultas rápidas y compatible con respaldos estándar `pg_dump`. |
+| **`RNF-03`, `RNF-05`, `RNF-08`** | Esquema evolutivo en PostgreSQL dockerizado con volumen persistente (14 tablas en `V1` + `metas_mensuales` en `V2`), índices justificados y compatible con respaldos estándar `pg_dump`. |
+
+---
+
+## 7. Evolución del esquema: futuras migraciones Flyway (sin modificar `V1__init.sql`)
+
+Dado que `V1__init.sql` ya fue aplicada y registrada en `flyway_schema_history`, **nunca debe modificarse retroactivamente** (alterar un script aplicado rompe la verificación de *checksum* de Flyway). La incorporación del tercer actor (`ENCARGADO_INVENTARIO`), la tipificación exacta de bajas por daños y la tabla de metas mensuales se ejecutará en una **migración incremental futura `V2__tres_roles_y_metas_mensuales.sql`** cuando se implementen dichos módulos.
+
+### 7.1 Diccionario de la nueva tabla `metas_mensuales` (futura `V2`)
+
+| Columna | Tipo SQL | Nulabilidad | Restricciones / Default | Descripción |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BIGINT` | `NOT NULL` | `PK, GENERATED BY DEFAULT AS IDENTITY` | Identificador único de la meta mensual. |
+| `anio` | `SMALLINT` | `NOT NULL` | `CHECK (anio >= 2024)` | Año calendario de la meta. |
+| `mes` | `SMALLINT` | `NOT NULL` | `CHECK (mes BETWEEN 1 AND 12)` | Mes calendario (`1` = enero .. `12` = diciembre). |
+| `monto_objetivo` | `NUMERIC(12,2)` | `NOT NULL` | `CHECK (monto_objetivo > 0)` | Meta de ingresos por ventas en USD para ese mes. |
+| `usuario_id` | `BIGINT` | `NOT NULL` | `FK -> usuarios(id) ON DELETE RESTRICT` | Gerente/Dueño (`ADMINISTRADOR`) que registró o actualizó la meta. |
+| `actualizado_en` | `TIMESTAMPTZ` | `NOT NULL` | `DEFAULT NOW()` | Marca temporal de la última actualización. |
+| *(Unicidad mensual)* | — | — | `UNIQUE (anio, mes)` | Garantiza una única meta activa por cada mes/año. |
+
+### 7.2 Cambios incrementales planificados para `V2__tres_roles_y_metas_mensuales.sql`
+
+```sql
+-- Migracion incremental planificada (NO ejecutar todavia; no modificar V1__init.sql)
+
+-- 1. Ampliar la restriccion de roles en usuarios para incluir ENCARGADO_INVENTARIO
+ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS usuarios_rol_check;
+ALTER TABLE usuarios
+    ADD CONSTRAINT chk_usuarios_rol
+    CHECK (rol IN ('ADMINISTRADOR', 'ENCARGADO_INVENTARIO', 'CAJERO'));
+
+-- 2. Tipificar ajustes de inventario para aislar bajas por productos danados en analiticas
+ALTER TABLE ajustes_inventario
+    ADD COLUMN tipo_ajuste VARCHAR(20) NOT NULL DEFAULT 'AJUSTE_CORRECCION'
+    CHECK (tipo_ajuste IN ('ENTRADA', 'AJUSTE_CORRECCION', 'BAJA_DANO'));
+
+CREATE INDEX idx_ajustes_inventario_tipo_fecha
+    ON ajustes_inventario (tipo_ajuste, fecha DESC);
+
+-- 3. Crear tabla de metas mensuales de ventas para el panel del Gerente/Dueno
+CREATE TABLE metas_mensuales (
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    anio           SMALLINT      NOT NULL CHECK (anio >= 2024),
+    mes            SMALLINT      NOT NULL CHECK (mes BETWEEN 1 AND 12),
+    monto_objetivo NUMERIC(12,2) NOT NULL CHECK (monto_objetivo > 0),
+    usuario_id     BIGINT        NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+    actualizado_en TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_metas_mensuales_anio_mes UNIQUE (anio, mes)
+);
+```
+
+### 7.3 Reglas de agregación del panel gerencial (coherencia contable)
+- **Ventas diarias y mensuales:** Se calculan exclusivamente sobre `ventas.total` (ingresos brutos por ventas presenciales) y **nunca se presentan como ganancias netas**.
+- **Sin doble contabilización con Plan Separe:** El recaudo de `abonos_plan_separe.monto` se consulta y visualiza en un bloque independiente al de `ventas.total`.
+- **Cobros separados:** Tanto en ventas como en abonos se agrupa por `medio_pago` (`EFECTIVO` vs. `TRANSFERENCIA`).
+- **Cumplimiento de meta mensual:** `(SUM(ventas.total del mes) / metas_mensuales.monto_objetivo) * 100`.
+- **Pérdidas de inventario por daños:** Se agregan desde `ajustes_inventario` filtrando `tipo_ajuste = 'BAJA_DANO'` (unidades perdidas y valor referencial al `precio_minorista` de la variante), sin mezclarse jamás con el volumen de ventas.
 

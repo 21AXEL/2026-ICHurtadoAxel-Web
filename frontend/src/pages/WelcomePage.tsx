@@ -115,7 +115,7 @@ export function WelcomePage() {
 
             {hasRole('ADMINISTRADOR') && (
               <Link to="/admin" className="btn btn-secondary">
-                Área de Encargado de tienda
+                Área gerencial
               </Link>
             )}
 
