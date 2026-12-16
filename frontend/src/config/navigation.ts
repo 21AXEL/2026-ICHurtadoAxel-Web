@@ -26,7 +26,9 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Inventario',
       to: '/admin/inventario',
-      description: 'Supervisión de existencias, entradas de mercancía y ajustes registrados.',
+      description:
+        'Supervisión en tiempo real de existencias, historial de movimientos, entradas, correcciones y bajas por daños.',
+      implemented: true,
     },
     {
       label: 'Gestión de empleados',
@@ -37,7 +39,8 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Ventas y caja',
       to: '/admin/ventas-caja',
-      description: 'Seguimiento de ventas, cobros y cierres de caja por turno.',
+      description: 'Supervisión en vivo de sesiones de caja y ventas presenciales (cierres pendientes).',
+      implemented: true,
     },
     {
       label: 'Analíticas',
@@ -66,12 +69,14 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Nueva venta',
       to: '/cajero/nueva-venta',
-      description: 'Registro de ventas presenciales, cobros y emisión de comprobantes.',
+      description: 'Registro de ventas presenciales en efectivo (tarifa minorista), vuelto y descuento de stock.',
+      implemented: true,
     },
     {
       label: 'Productos',
       to: '/cajero/productos',
-      description: 'Consulta de catálogo, variantes, precios vigentes y stock disponible.',
+      description: 'Consulta en vivo de catálogo, variantes, precios vigentes y stock disponible.',
+      implemented: true,
     },
     {
       label: 'Clientes',
@@ -86,12 +91,14 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Mi caja',
       to: '/cajero/mi-caja',
-      description: 'Apertura, control de movimientos y arqueo de cierre de tu turno.',
+      description: 'Apertura de turno con fondo inicial USD, estado de tu caja actual e historial propio.',
+      implemented: true,
     },
     {
       label: 'Historial',
       to: '/cajero/historial',
-      description: 'Consulta de ventas y abonos registrados en tu operación.',
+      description: 'Consulta en vivo de tus ventas registradas, detalles y comprobantes internos.',
+      implemented: true,
     },
   ],
   ENCARGADO_INVENTARIO: [
@@ -110,22 +117,26 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Existencias',
       to: '/inventario/existencias',
-      description: 'Revisión de stock físico, reservado en Plan Separe y disponible.',
+      description: 'Revisión en vivo de stock físico, reservado en Plan Separe y disponible.',
+      implemented: true,
     },
     {
       label: 'Entradas',
       to: '/inventario/entradas',
       description: 'Registro de ingresos de nueva mercancía al inventario físico.',
+      implemented: true,
     },
     {
       label: 'Correcciones',
       to: '/inventario/correcciones',
       description: 'Ajustes justificados por conteo físico con responsable y motivo.',
+      implemented: true,
     },
     {
       label: 'Bajas por daños',
-      to: '/inventario/bajas-danos',
+      to: '/inventario/bajas',
       description: 'Registro de unidades dañadas o defectuosas fuera de venta.',
+      implemented: true,
     },
   ],
 };

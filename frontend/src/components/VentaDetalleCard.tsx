@@ -1,0 +1,148 @@
+import type { VentaItem } from '../types/venta';
+import { formatUsd, isAtributoEstandar } from '../utils/productPresentation';
+
+interface VentaDetalleCardProps {
+  venta: VentaItem;
+  title?: string;
+  isConfirmation?: boolean;
+  onClose?: () => void;
+  closeLabel?: string;
+}
+
+function formatDateTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('es-EC', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'America/Guayaquil',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+export function VentaDetalleCard({
+  venta,
+  title,
+  isConfirmation = false,
+  onClose,
+  closeLabel = 'Cerrar detalle',
+}: VentaDetalleCardProps) {
+  return (
+    <section
+      className={`panel-card ${isConfirmation ? 'venta-confirm-card' : ''}`}
+      aria-labelledby={`venta-detalle-${venta.id}`}
+    >
+      <div className="panel-header-row">
+        <div>
+          <div className="modal-meta-row" style={{ marginBottom: '0.35rem' }}>
+            <span className="pill pill-success">{venta.numeroComprobante}</span>
+            <span className="pill pill-muted">Comprobante interno · Sin validez tributaria SRI</span>
+          </div>
+          <h2 id={`venta-detalle-${venta.id}`}>
+            {title ?? `Detalle de venta ${venta.numeroComprobante}`}
+          </h2>
+          <p className="panel-description">
+            Cifras verificadas y persistidas por el servidor en la sesión de caja #{venta.sesionCajaId}.
+          </p>
+        </div>
+        {onClose && (
+          <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
+            {closeLabel}
+          </button>
+        )}
+      </div>
+
+      <dl className="caja-detail-grid">
+        <div className="caja-detail-item">
+          <dt>Comprobante interno</dt>
+          <dd>{venta.numeroComprobante}</dd>
+        </div>
+        <div className="caja-detail-item">
+          <dt>Fecha y hora</dt>
+          <dd>{formatDateTime(venta.fecha)}</dd>
+        </div>
+        <div className="caja-detail-item">
+          <dt>Cajero responsable</dt>
+          <dd>
+            {venta.usuarioNombre}{' '}
+            <span className="cell-subtext-inline">(@{venta.usuarioUsername})</span>
+          </dd>
+        </div>
+        <div className="caja-detail-item">
+          <dt>Sesión de caja</dt>
+          <dd>#{venta.sesionCajaId}</dd>
+        </div>
+        <div className="caja-detail-item">
+          <dt>Cliente</dt>
+          <dd>{venta.clienteNombre}</dd>
+        </div>
+        <div className="caja-detail-item">
+          <dt>Medio de pago</dt>
+          <dd>{venta.medioPago}</dd>
+        </div>
+      </dl>
+
+      <div className="table-responsive">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Producto / Presentación</th>
+              <th>SKU</th>
+              <th>Tarifa</th>
+              <th>Cantidad</th>
+              <th>Precio unit.</th>
+              <th>Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {venta.detalles.map((d) => (
+              <tr key={d.id}>
+                <td>
+                  <strong>{d.productoNombre}</strong>
+                  <div className="cell-subtext">
+                    {d.categoriaNombre} ·{' '}
+                    {isAtributoEstandar(d.atributo) ? 'Estándar' : d.atributo}
+                  </div>
+                </td>
+                <td>
+                  <code>{d.sku}</code>
+                </td>
+                <td>
+                  <span className="pill pill-muted">{d.tarifaAplicada}</span>
+                </td>
+                <td>
+                  <strong>{d.cantidad}</strong>
+                </td>
+                <td>{formatUsd(d.precioUnitario)}</td>
+                <td>
+                  <strong>{formatUsd(d.subtotal)}</strong>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="venta-totals-summary">
+        <div className="venta-total-box">
+          <small>Total venta (ingreso real en caja)</small>
+          <strong className="caja-amount-highlight">{formatUsd(venta.total)}</strong>
+        </div>
+        {venta.montoRecibido !== null && (
+          <div className="venta-total-box">
+            <small>Efectivo recibido</small>
+            <strong>{formatUsd(venta.montoRecibido)}</strong>
+          </div>
+        )}
+        {venta.vuelto !== null && (
+          <div className="venta-total-box">
+            <small>Vuelto entregado</small>
+            <strong>{formatUsd(venta.vuelto)}</strong>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+

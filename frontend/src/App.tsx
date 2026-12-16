@@ -3,9 +3,18 @@ import { AppLayout } from './components/AppLayout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { SessionLoadingScreen } from './components/SessionLoadingScreen';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { AdminVentasCajaPage } from './pages/AdminVentasCajaPage';
+import { BajasDanosInventarioPage } from './pages/BajasDanosInventarioPage';
+import { CajeroHistorialVentasPage } from './pages/CajeroHistorialVentasPage';
+import { CajeroProductosPage } from './pages/CajeroProductosPage';
 import { CatalogoPage } from './pages/CatalogoPage';
+import { CorreccionesInventarioPage } from './pages/CorreccionesInventarioPage';
 import { EmpleadosPage } from './pages/EmpleadosPage';
+import { EntradasInventarioPage } from './pages/EntradasInventarioPage';
+import { ExistenciasPage } from './pages/ExistenciasPage';
 import { LoginPage } from './pages/LoginPage';
+import { MiCajaPage } from './pages/MiCajaPage';
+import { NuevaVentaPage } from './pages/NuevaVentaPage';
 import { PendingModulePage } from './pages/PendingModulePage';
 import { RoleHomePage } from './pages/RoleHomePage';
 import { getHomeRouteForRole } from './types/auth';
@@ -39,25 +48,9 @@ function App() {
           >
             <Route index element={<RoleHomePage />} />
             <Route path="catalogo" element={<CatalogoPage />} />
-            <Route
-              path="inventario"
-              element={
-                <PendingModulePage
-                  title="Inventario"
-                  description="Supervisión de existencias, entradas de mercancía y ajustes registrados."
-                />
-              }
-            />
+            <Route path="inventario" element={<ExistenciasPage mode="gerente" />} />
             <Route path="empleados" element={<EmpleadosPage />} />
-            <Route
-              path="ventas-caja"
-              element={
-                <PendingModulePage
-                  title="Ventas y caja"
-                  description="Seguimiento de ventas, cobros y cierres de caja por turno."
-                />
-              }
-            />
+            <Route path="ventas-caja" element={<AdminVentasCajaPage />} />
             <Route
               path="analiticas"
               element={
@@ -97,24 +90,8 @@ function App() {
             }
           >
             <Route index element={<RoleHomePage />} />
-            <Route
-              path="nueva-venta"
-              element={
-                <PendingModulePage
-                  title="Nueva venta"
-                  description="Registro de ventas presenciales, cobros y emisión de comprobantes."
-                />
-              }
-            />
-            <Route
-              path="productos"
-              element={
-                <PendingModulePage
-                  title="Productos"
-                  description="Consulta de catálogo, variantes, precios vigentes y stock disponible."
-                />
-              }
-            />
+            <Route path="nueva-venta" element={<NuevaVentaPage />} />
+            <Route path="productos" element={<CajeroProductosPage />} />
             <Route
               path="clientes"
               element={
@@ -133,24 +110,8 @@ function App() {
                 />
               }
             />
-            <Route
-              path="mi-caja"
-              element={
-                <PendingModulePage
-                  title="Mi caja"
-                  description="Apertura, control de movimientos y arqueo de cierre de tu turno."
-                />
-              }
-            />
-            <Route
-              path="historial"
-              element={
-                <PendingModulePage
-                  title="Historial"
-                  description="Consulta de ventas y abonos registrados en tu operación."
-                />
-              }
-            />
+            <Route path="mi-caja" element={<MiCajaPage />} />
+            <Route path="historial" element={<CajeroHistorialVentasPage />} />
           </Route>
 
           {/* Panel de Inventario (ENCARGADO_INVENTARIO) */}
@@ -172,42 +133,11 @@ function App() {
                 />
               }
             />
-            <Route
-              path="existencias"
-              element={
-                <PendingModulePage
-                  title="Existencias"
-                  description="Revisión de stock físico, reservado en Plan Separe y disponible."
-                />
-              }
-            />
-            <Route
-              path="entradas"
-              element={
-                <PendingModulePage
-                  title="Entradas"
-                  description="Registro de ingresos de nueva mercancía al inventario físico."
-                />
-              }
-            />
-            <Route
-              path="correcciones"
-              element={
-                <PendingModulePage
-                  title="Correcciones"
-                  description="Ajustes justificados por conteo físico con responsable y motivo."
-                />
-              }
-            />
-            <Route
-              path="bajas-danos"
-              element={
-                <PendingModulePage
-                  title="Bajas por daños"
-                  description="Registro de unidades dañadas o defectuosas fuera de venta."
-                />
-              }
-            />
+            <Route path="existencias" element={<ExistenciasPage mode="inventario" />} />
+            <Route path="entradas" element={<EntradasInventarioPage />} />
+            <Route path="correcciones" element={<CorreccionesInventarioPage />} />
+            <Route path="bajas" element={<BajasDanosInventarioPage />} />
+            <Route path="bajas-danos" element={<Navigate to="/inventario/bajas" replace />} />
           </Route>
 
           <Route path="/inicio" element={<RoleHomeRedirect />} />

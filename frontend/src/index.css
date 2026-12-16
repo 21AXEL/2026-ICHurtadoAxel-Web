@@ -1242,3 +1242,680 @@ body {
   border-color: rgba(37, 99, 235, 0.2);
   border-top-color: var(--primary);
 }
+
+/* Inventario: Entradas y Existencias en vivo */
+.live-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  padding: 0.42rem 0.75rem;
+  border-radius: 999px;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+  display: inline-block;
+}
+
+.live-dot.is-syncing {
+  background: var(--primary);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
+}
+
+.selected-variant-box {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.selected-variant-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.selected-variant-header code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  background: #e2e8f0;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+}
+
+.selected-variant-sub {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.selected-variant-stocks {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
+  font-size: 0.86rem;
+  color: #334155;
+}
+
+.stock-available-inline {
+  color: #166534;
+}
+
+.stock-empty {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.entry-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.entry-confirm-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+
+.entry-confirm-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--success-border);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+}
+
+.entry-confirm-metrics div {
+  display: flex;
+  flex-direction: column;
+}
+
+.entry-confirm-metrics small {
+  font-size: 0.72rem;
+  color: #475569;
+  text-transform: uppercase;
+}
+
+.entry-confirm-metrics strong {
+  font-size: 1rem;
+  color: #0f172a;
+}
+
+.metric-added {
+  color: #15803d !important;
+}
+
+.entry-confirm-footer {
+  font-size: 0.8rem;
+  color: #166534;
+}
+
+@media (max-width: 520px) {
+  .entry-confirm-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Modal de gestion de variantes */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+
+.modal-dialog {
+  width: 100%;
+  max-width: 980px;
+  max-height: 90vh;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: 0 24px 55px rgba(15, 23, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: none;
+}
+
+.modal-header {
+  padding: 1.35rem 1.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #f8fafc;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.modal-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.modal-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.modal-title-group h2 {
+  font-size: 1.35rem;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+
+.modal-subtitle {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.modal-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.modal-close-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: var(--text-main);
+}
+
+.modal-body {
+  padding: 1.4rem 1.65rem 1.75rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.modal-form-card {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 1.2rem 1.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.modal-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1rem;
+}
+
+.modal-list-header {
+  margin-bottom: 0.75rem;
+  align-items: center;
+}
+
+.modal-list-header .subpanel-title {
+  margin-bottom: 0;
+}
+
+@media (max-width: 720px) {
+  .modal-backdrop {
+    padding: 0.5rem;
+    align-items: flex-end;
+  }
+
+  .modal-dialog {
+    max-height: 92vh;
+    border-radius: 14px;
+  }
+
+  .modal-header,
+  .modal-body {
+    padding: 1rem;
+  }
+
+  .modal-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Subseccion primera variante y barra Volver en modal */
+.form-subsection {
+  border: 1px solid var(--border-subtle);
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.form-subsection legend {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-main);
+  padding: 0 0.4rem;
+}
+
+.partial-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.45rem;
+}
+
+.modal-back-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.modal-back-bar .subpanel-title {
+  margin-bottom: 0;
+}
+
+.modal-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Presentacion flexible de productos (0, 1 o multiples variantes) */
+.pill-simple {
+  background: #ecfeff;
+  color: #155e75;
+}
+
+.pill-info {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.pill-warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.price-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.price-inline-pair {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  color: var(--text-main);
+}
+
+.variant-summary-card {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.variant-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+
+.variant-summary-meta {
+  font-size: 0.84rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.variant-inline-select {
+  min-width: 210px;
+  max-width: 280px;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+/* Correcciones, bajas por danos e historial de movimientos */
+.pill-danger {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.metric-deducted {
+  color: #b91c1c !important;
+}
+
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #dc2626;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.diff-preview-box {
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  border: 1px solid var(--border-subtle);
+}
+
+.diff-preview-positive {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+.diff-preview-negative {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.diff-preview-danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.diff-preview-neutral {
+  background: #f8fafc;
+  border-color: var(--border-color);
+  color: #475569;
+}
+
+.diff-preview-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.confirm-action-box {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  padding: 0.95rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  font-size: 0.88rem;
+  color: #1e3a8a;
+}
+
+.confirm-action-danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #7f1d1d;
+}
+
+.confirm-action-motivo {
+  font-size: 0.82rem;
+  opacity: 0.9;
+}
+
+.stock-arrow {
+  display: inline-block;
+  margin: 0 0.35rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.motivo-cell {
+  display: block;
+  max-width: 280px;
+  line-height: 1.4;
+}
+
+.nowrap-cell {
+  white-space: nowrap;
+}
+
+.filter-select-compact {
+  width: auto;
+  min-width: 130px;
+  padding: 0.58rem 0.75rem;
+  font-size: 0.9rem;
+}
+
+/* Modulo de caja (Mi caja y supervision gerencial) */
+.caja-open-card {
+  max-width: 620px;
+}
+
+.caja-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0.85rem;
+}
+
+.caja-detail-item {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.caja-detail-item dt {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.caja-detail-item dd {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.caja-amount-highlight {
+  font-size: 1.15rem !important;
+  color: #166534 !important;
+}
+
+.cell-subtext-inline {
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* Punto de venta (Nueva venta, carrito y comprobante interno) */
+.pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .pos-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cart-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.cart-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.85rem;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.cart-item-error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.cart-item-info {
+  flex: 1;
+  min-width: 170px;
+}
+
+.cart-item-warning {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #b91c1c;
+  margin-top: 0.2rem;
+}
+
+.cart-item-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.qty-input {
+  width: 54px;
+  text-align: center;
+  padding: 0.35rem 0.25rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  background: #ffffff;
+  color: var(--text-main);
+}
+
+.cart-line-subtotal {
+  min-width: 68px;
+  text-align: right;
+  font-size: 0.92rem;
+  color: var(--text-main);
+}
+
+.pos-summary-box {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.pos-summary-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.venta-confirm-card {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.venta-totals-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+.venta-total-box {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.venta-total-box small {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.venta-total-box strong {
+  font-size: 1.05rem;
+  color: var(--text-main);
+}

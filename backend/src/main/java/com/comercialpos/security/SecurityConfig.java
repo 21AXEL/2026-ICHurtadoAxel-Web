@@ -82,6 +82,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/categorias/**", "/api/productos/**", "/api/variantes/**")
                                 .hasRole("ADMINISTRADOR")
 
+                        // Existencias de inventario (solo lectura): accesible a los 3 roles
+                        .requestMatchers(HttpMethod.GET, "/api/inventario/existencias")
+                                .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO", "CAJERO")
+
                         // Inventario (entradas, correcciones y bajas por danos): ENCARGADO_INVENTARIO y ADMINISTRADOR
                         .requestMatchers("/api/inventario/**")
                                 .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO")

@@ -123,6 +123,7 @@ public class VarianteProducto {
 
     public void setStockFisico(int stockFisico) {
         this.stockFisico = stockFisico;
+        this.stockDisponible = Math.max(0, this.stockFisico - this.stockReservado);
     }
 
     public int getStockReservado() {
@@ -131,6 +132,7 @@ public class VarianteProducto {
 
     public void setStockReservado(int stockReservado) {
         this.stockReservado = stockReservado;
+        this.stockDisponible = Math.max(0, this.stockFisico - this.stockReservado);
     }
 
     public int getStockDisponible() {

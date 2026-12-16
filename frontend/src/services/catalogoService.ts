@@ -8,9 +8,12 @@ import type {
   VariantePayload,
 } from '../types/catalogo';
 
-export async function listarCategorias(soloActivas = false): Promise<CategoriaItem[]> {
+export async function listarCategorias(
+  soloActivas = false,
+  signal?: AbortSignal
+): Promise<CategoriaItem[]> {
   const query = soloActivas ? '?soloActivas=true' : '';
-  return apiRequest<CategoriaItem[]>(`/categorias${query}`, { method: 'GET' });
+  return apiRequest<CategoriaItem[]>(`/categorias${query}`, { method: 'GET', signal });
 }
 
 export async function crearCategoria(payload: CategoriaPayload): Promise<CategoriaItem> {
@@ -30,11 +33,14 @@ export async function actualizarCategoria(
   });
 }
 
-export async function listarProductos(params?: {
-  categoriaId?: number;
-  soloActivos?: boolean;
-  q?: string;
-}): Promise<ProductoItem[]> {
+export async function listarProductos(
+  params?: {
+    categoriaId?: number;
+    soloActivos?: boolean;
+    q?: string;
+  },
+  signal?: AbortSignal
+): Promise<ProductoItem[]> {
   const search = new URLSearchParams();
   if (params?.categoriaId) {
     search.set('categoriaId', String(params.categoriaId));
@@ -46,7 +52,10 @@ export async function listarProductos(params?: {
     search.set('q', params.q.trim());
   }
   const qs = search.toString();
-  return apiRequest<ProductoItem[]>(`/productos${qs ? `?${qs}` : ''}`, { method: 'GET' });
+  return apiRequest<ProductoItem[]>(`/productos${qs ? `?${qs}` : ''}`, {
+    method: 'GET',
+    signal,
+  });
 }
 
 export async function crearProducto(payload: ProductoPayload): Promise<ProductoItem> {

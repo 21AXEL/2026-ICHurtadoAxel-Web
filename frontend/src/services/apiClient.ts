@@ -63,6 +63,7 @@ interface RequestOptions {
   requiresAuth?: boolean;
   notifyOnUnauthorized?: boolean;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
 }
 
 export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
@@ -72,10 +73,12 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
     requiresAuth = true,
     notifyOnUnauthorized = true,
     signal,
+    headers: customHeaders,
   } = options;
 
   const tabId = getCurrentTabId();
   const headers: Record<string, string> = {
+    ...(customHeaders ?? {}),
     Accept: 'application/json',
     [TAB_ID_HEADER_NAME]: tabId,
   };
