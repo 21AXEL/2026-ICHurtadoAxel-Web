@@ -8,6 +8,8 @@ import { BajasDanosInventarioPage } from './pages/BajasDanosInventarioPage';
 import { CajeroHistorialVentasPage } from './pages/CajeroHistorialVentasPage';
 import { CajeroProductosPage } from './pages/CajeroProductosPage';
 import { CatalogoPage } from './pages/CatalogoPage';
+import { ClientesPage } from './pages/ClientesPage';
+import { ConsultaProductosPage } from './pages/ConsultaProductosPage';
 import { CorreccionesInventarioPage } from './pages/CorreccionesInventarioPage';
 import { EmpleadosPage } from './pages/EmpleadosPage';
 import { EntradasInventarioPage } from './pages/EntradasInventarioPage';
@@ -92,15 +94,7 @@ function App() {
             <Route index element={<RoleHomePage />} />
             <Route path="nueva-venta" element={<NuevaVentaPage />} />
             <Route path="productos" element={<CajeroProductosPage />} />
-            <Route
-              path="clientes"
-              element={
-                <PendingModulePage
-                  title="Clientes"
-                  description="Registro y búsqueda de clientes para ventas y Plan Separe."
-                />
-              }
-            />
+            <Route path="clientes" element={<ClientesPage />} />
             <Route
               path="plan-separe"
               element={
@@ -124,15 +118,7 @@ function App() {
             }
           >
             <Route index element={<RoleHomePage />} />
-            <Route
-              path="productos"
-              element={
-                <PendingModulePage
-                  title="Productos"
-                  description="Consulta del catálogo de productos, variantes y precios establecidos."
-                />
-              }
-            />
+            <Route path="productos" element={<ConsultaProductosPage mode="inventario" />} />
             <Route path="existencias" element={<ExistenciasPage mode="inventario" />} />
             <Route path="entradas" element={<EntradasInventarioPage />} />
             <Route path="correcciones" element={<CorreccionesInventarioPage />} />

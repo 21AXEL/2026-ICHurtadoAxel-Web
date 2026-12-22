@@ -1,3 +1,4 @@
+import { CONSUMIDOR_FINAL_IDENTIFICACION } from '../services/clienteService';
 import type { VentaItem } from '../types/venta';
 import { formatUsd, isAtributoEstandar } from '../utils/productPresentation';
 
@@ -28,6 +29,10 @@ export function VentaDetalleCard({
   onClose,
   closeLabel = 'Cerrar detalle',
 }: VentaDetalleCardProps) {
+  const esConsumidorFinal =
+    venta.clienteEsConsumidorFinal ||
+    venta.clienteIdentificacion === CONSUMIDOR_FINAL_IDENTIFICACION;
+
   return (
     <section
       className={`panel-card ${isConfirmation ? 'venta-confirm-card' : ''}`}
@@ -75,7 +80,17 @@ export function VentaDetalleCard({
         </div>
         <div className="caja-detail-item">
           <dt>Cliente</dt>
-          <dd>{venta.clienteNombre}</dd>
+          <dd>
+            {venta.clienteNombre}
+            {esConsumidorFinal ? (
+              <div className="cell-subtext">Sin identificación específica</div>
+            ) : (
+              <div className="cell-subtext">
+                ID: <code>{venta.clienteIdentificacion}</code>
+                {venta.clienteTelefono ? ` · Tel: ${venta.clienteTelefono}` : ''}
+              </div>
+            )}
+          </dd>
         </div>
         <div className="caja-detail-item">
           <dt>Medio de pago</dt>

@@ -1,6 +1,8 @@
 import { apiRequest } from './apiClient';
 import type {
   AbrirCajaPayload,
+  CerrarCajaPayload,
+  DetalleSesionCaja,
   EstadoCajaActual,
   SesionCajaItem,
   SesionesSupervisionQueryParams,
@@ -20,12 +22,36 @@ export async function obtenerCajaActual(signal?: AbortSignal): Promise<EstadoCaj
   });
 }
 
+export async function obtenerResumenCajaActual(signal?: AbortSignal): Promise<DetalleSesionCaja> {
+  return apiRequest<DetalleSesionCaja>('/caja/actual/resumen', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export async function cerrarCaja(payload: CerrarCajaPayload): Promise<DetalleSesionCaja> {
+  return apiRequest<DetalleSesionCaja>('/caja/cerrar', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
 export async function listarMisSesionesCaja(
   limite?: number,
   signal?: AbortSignal
 ): Promise<SesionCajaItem[]> {
   const query = limite ? `?limite=${encodeURIComponent(String(limite))}` : '';
   return apiRequest<SesionCajaItem[]>(`/caja/mis-sesiones${query}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export async function obtenerDetalleMiSesionCaja(
+  id: number,
+  signal?: AbortSignal
+): Promise<DetalleSesionCaja> {
+  return apiRequest<DetalleSesionCaja>(`/caja/mis-sesiones/${id}/detalle`, {
     method: 'GET',
     signal,
   });
@@ -62,3 +88,12 @@ export async function obtenerSesionCajaDetalle(
   });
 }
 
+export async function obtenerDetalleSesionSupervision(
+  id: number,
+  signal?: AbortSignal
+): Promise<DetalleSesionCaja> {
+  return apiRequest<DetalleSesionCaja>(`/caja/sesiones/${id}/detalle`, {
+    method: 'GET',
+    signal,
+  });
+}

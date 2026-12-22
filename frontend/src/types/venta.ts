@@ -11,6 +11,7 @@ export interface CrearVentaPayload {
   montoRecibido: number;
   medioPago: 'EFECTIVO';
   tarifa: 'MINORISTA';
+  clienteId?: number | null;
 }
 
 export interface DetalleVentaItem {
@@ -36,6 +37,8 @@ export interface VentaItem {
   clienteId: number;
   clienteIdentificacion: string;
   clienteNombre: string;
+  clienteTelefono: string | null;
+  clienteEsConsumidorFinal: boolean;
   fecha: string;
   total: number;
   medioPago: MedioPago;
@@ -50,4 +53,3 @@ export interface VentasSupervisionQueryParams {
   usuarioId?: number;
   limite?: number;
 }
-

@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { NuevoClienteModal } from '../components/NuevoClienteModal';
 import { VentaDetalleCard } from '../components/VentaDetalleCard';
+import { useClientesLive } from '../hooks/useClientesLive';
 import { useMiCajaLive } from '../hooks/useMiCajaLive';
 import { useProductosLive } from '../hooks/useProductosLive';
 import { formatVentaError, useVentasLive } from '../hooks/useVentasLive';
 import { ApiError } from '../services/apiClient';
 import { listarCategorias } from '../services/catalogoService';
+import { CONSUMIDOR_FINAL_IDENTIFICACION } from '../services/clienteService';
 import { registrarVenta } from '../services/ventaService';
 import type { CategoriaItem, VarianteItem } from '../types/catalogo';
+import type { ClienteItem } from '../types/cliente';
 import type { VentaItem } from '../types/venta';
 import {
   classifyProduct,
@@ -100,7 +104,37 @@ export function NuevaVentaPage() {
     limite: 10,
   });
 
-  // 4. Carrito y cobro en efectivo
+  // 4. Cliente de la venta (Consumidor Final por defecto o cliente registrado)
+  const [buyerMode, setBuyerMode] = useState<'consumidor_final' | 'registrado'>('consumidor_final');
+  const [selectedCliente, setSelectedCliente] = useState<ClienteItem | null>(null);
+  const [clientSearchInput, setClientSearchInput] = useState('');
+  const [debouncedClientQuery, setDebouncedClientQuery] = useState('');
+  const [isNuevoClienteOpen, setIsNuevoClienteOpen] = useState(false);
+  const [clientBannerMsg, setClientBannerMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedClientQuery(clientSearchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [clientSearchInput]);
+
+  const sesionAbierta = estadoActual?.tieneCajaAbierta ? estadoActual.sesion : null;
+
+  const {
+    clientes: clientesResultados,
+    isInitialLoading: isLoadingClientes,
+    isRefreshing: isRefreshingClientes,
+    error: clientesError,
+    refreshNow: refreshClientes,
+  } = useClientesLive({
+    q: debouncedClientQuery,
+    incluirConsumidorFinal: false,
+    limite: 25,
+    enabled: Boolean(sesionAbierta) && buyerMode === 'registrado',
+  });
+
+  // 5. Carrito y cobro en efectivo
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [montoRecibidoInput, setMontoRecibidoInput] = useState('');
   const [awaitingConfirm, setAwaitingConfirm] = useState(false);
@@ -112,6 +146,7 @@ export function NuevaVentaPage() {
   // Clave de idempotencia vinculada exactamente al contenido actual del intento de venta
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey());
   const lastFingerprintRef = useRef<string>('');
+  const isFormLocked = isSubmitting || uncertainOutcome;
 
   useEffect(() => {
     let active = true;
@@ -148,23 +183,29 @@ export function NuevaVentaPage() {
     return map;
   }, [cart]);
 
-  // Huella logica del intento de venta actual: si cambia carrito o monto recibido -> nueva Idempotency-Key
+  const effectiveClienteId =
+    buyerMode === 'registrado' && selectedCliente ? selectedCliente.id : null;
+
+  // Huella logica del intento de venta actual: si cambia carrito, monto recibido o comprador ANTES de confirmar -> nueva Idempotency-Key.
+  // Si existe un resultado incierto, NUNCA rotar silenciosamente la clave hasta que el cajero verifique el historial.
   const currentFingerprint = useMemo(() => {
     const sortedItems = [...cart]
       .sort((a, b) => a.varianteId - b.varianteId)
       .map((item) => `${item.varianteId}:${item.cantidad}`)
       .join(';');
-    return `${sortedItems}|${montoRecibidoInput.trim().replace(',', '.')}`;
-  }, [cart, montoRecibidoInput]);
+    return `${sortedItems}|${montoRecibidoInput.trim().replace(',', '.')}|${effectiveClienteId ?? 'CF'}`;
+  }, [cart, montoRecibidoInput, effectiveClienteId]);
 
   useEffect(() => {
+    if (uncertainOutcome) {
+      return;
+    }
     if (lastFingerprintRef.current && lastFingerprintRef.current !== currentFingerprint) {
       setIdempotencyKey(generateIdempotencyKey());
       setAwaitingConfirm(false);
-      setUncertainOutcome(false);
     }
     lastFingerprintRef.current = currentFingerprint;
-  }, [currentFingerprint]);
+  }, [currentFingerprint, uncertainOutcome]);
 
   const productosFiltrados = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -229,6 +270,7 @@ export function NuevaVentaPage() {
     parsedMontoRecibido !== null && totalEstimado > 0 && parsedMontoRecibido < totalEstimado;
 
   const handleAddVariantToCart = (variante: VarianteItem) => {
+    if (isFormLocked) return;
     setCheckoutError(null);
     setLastConfirmedSale(null);
 
@@ -264,6 +306,7 @@ export function NuevaVentaPage() {
   };
 
   const handleUpdateCartQuantity = (varianteId: number, nextQty: number) => {
+    if (isFormLocked) return;
     setCheckoutError(null);
     if (!Number.isInteger(nextQty) || nextQty < 1) return;
 
@@ -281,11 +324,65 @@ export function NuevaVentaPage() {
   };
 
   const handleRemoveFromCart = (varianteId: number) => {
+    if (isFormLocked) return;
     setCheckoutError(null);
     setCart((prev) => prev.filter((e) => e.varianteId !== varianteId));
   };
 
+  const handleSelectBuyerMode = (mode: 'consumidor_final' | 'registrado') => {
+    if (isFormLocked) return;
+    setCheckoutError(null);
+    setClientBannerMsg(null);
+    setBuyerMode(mode);
+    if (mode === 'consumidor_final') {
+      setSelectedCliente(null);
+    }
+  };
+
+  const handleSelectCliente = (cliente: ClienteItem) => {
+    if (isFormLocked) return;
+    setCheckoutError(null);
+    setClientBannerMsg(null);
+    setBuyerMode('registrado');
+    setSelectedCliente(cliente);
+  };
+
+  const handleQuickClienteCreated = (cliente: ClienteItem) => {
+    setIsNuevoClienteOpen(false);
+    setBuyerMode('registrado');
+    setSelectedCliente(cliente);
+    setClientSearchInput('');
+    setCheckoutError(null);
+    setClientBannerMsg(
+      `Cliente ${cliente.nombreCompleto} (${cliente.identificacion}) registrado y seleccionado para esta venta.`
+    );
+    void refreshClientes();
+  };
+
+  const handleResolveUncertainAndReset = () => {
+    if (isSubmitting) return;
+    setUncertainOutcome(false);
+    setAwaitingConfirm(false);
+    setCheckoutError(null);
+    setClientBannerMsg(null);
+    setCart([]);
+    setMontoRecibidoInput('');
+    setBuyerMode('consumidor_final');
+    setSelectedCliente(null);
+    setClientSearchInput('');
+    const nextKey = generateIdempotencyKey();
+    setIdempotencyKey(nextKey);
+    lastFingerprintRef.current = '||CF';
+    void Promise.all([refreshProductos(), refreshVentasCaja(), refreshCaja()]);
+  };
+
   const validateCheckout = (): number | null => {
+    if (buyerMode === 'registrado' && !selectedCliente) {
+      setCheckoutError(
+        'Selecciona un cliente registrado en el buscador o cambia a Consumidor Final antes de cobrar.'
+      );
+      return null;
+    }
     if (enrichedCart.length === 0) {
       setCheckoutError('Agrega al menos un producto al carrito antes de cobrar.');
       return null;
@@ -338,26 +435,31 @@ export function NuevaVentaPage() {
 
     setIsSubmitting(true);
     try {
-      const confirmed = await registrarVenta(
-        {
-          items: cart.map((entry) => ({
-            varianteId: entry.varianteId,
-            cantidad: entry.cantidad,
-          })),
-          montoRecibido: monto,
-          medioPago: 'EFECTIVO',
-          tarifa: 'MINORISTA',
-        },
-        idempotencyKey
-      );
+      const payload = {
+        items: cart.map((entry) => ({
+          varianteId: entry.varianteId,
+          cantidad: entry.cantidad,
+        })),
+        montoRecibido: monto,
+        medioPago: 'EFECTIVO' as const,
+        tarifa: 'MINORISTA' as const,
+        ...(effectiveClienteId !== null ? { clienteId: effectiveClienteId } : {}),
+      };
 
-      // Confirmacion exitosa del backend: mostrar comprobante real, limpiar carrito y rotar clave
+      const confirmed = await registrarVenta(payload, idempotencyKey);
+
+      // Confirmacion exitosa del backend: mostrar comprobante real, limpiar carrito/cliente y rotar clave
       setLastConfirmedSale(confirmed);
       setCart([]);
       setMontoRecibidoInput('');
+      setBuyerMode('consumidor_final');
+      setSelectedCliente(null);
+      setClientSearchInput('');
+      setClientBannerMsg(null);
       setAwaitingConfirm(false);
       setUncertainOutcome(false);
       setIdempotencyKey(generateIdempotencyKey());
+      lastFingerprintRef.current = '||CF';
 
       await Promise.all([refreshProductos(), refreshVentasCaja(), refreshCaja()]);
     } catch (err) {
@@ -382,8 +484,7 @@ export function NuevaVentaPage() {
     }
   };
 
-  const sesionAbierta = estadoActual?.tieneCajaAbierta ? estadoActual.sesion : null;
-  const isSyncing = isRefreshingCaja || isRefreshingProductos;
+  const isSyncing = isRefreshingCaja || isRefreshingProductos || isRefreshingClientes;
 
   return (
     <div className="panel-page">
@@ -589,7 +690,7 @@ export function NuevaVentaPage() {
                                 <button
                                   type="button"
                                   className="btn btn-primary btn-sm"
-                                  disabled={!canAdd || isSubmitting}
+                                  disabled={!canAdd || isFormLocked}
                                   onClick={() => handleAddVariantToCart(v)}
                                 >
                                   {inCartQty > 0 ? `+ Agregar (${inCartQty})` : '+ Agregar'}
@@ -675,7 +776,7 @@ export function NuevaVentaPage() {
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
-                                disabled={!canAdd || isSubmitting}
+                                disabled={!canAdd || isFormLocked}
                                 onClick={() => {
                                   if (selectedVar) handleAddVariantToCart(selectedVar);
                                 }}
@@ -710,12 +811,11 @@ export function NuevaVentaPage() {
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    disabled={isSubmitting}
+                    disabled={isFormLocked}
                     onClick={() => {
                       setCart([]);
                       setCheckoutError(null);
                       setAwaitingConfirm(false);
-                      setUncertainOutcome(false);
                     }}
                   >
                     Vaciar
@@ -726,10 +826,10 @@ export function NuevaVentaPage() {
               {uncertainOutcome && (
                 <div className="alert alert-warning" role="alert">
                   <strong>Resultado incierto de la operación:</strong> No se recibió confirmación
-                  del servidor y no se realizó ningún reintento automático. Consulta el historial
-                  antes de volver a intentar; si la venta ya se confirmó, el servidor devolverá el
-                  comprobante original gracias a la clave de idempotencia persistente sin duplicar
-                  el cobro ni el descuento de stock.
+                  del servidor y no se realizó ningún reintento automático. La edición del carrito y
+                  del cliente queda bloqueada temporalmente para evitar crear una segunda venta por
+                  error. Consulta el historial primero; si no se registró, puedes reintentar con la
+                  misma clave de idempotencia persistente.
                   <div className="partial-actions">
                     <button
                       type="button"
@@ -742,9 +842,173 @@ export function NuevaVentaPage() {
                     <Link to="/cajero/historial" className="inline-link-btn">
                       Ir al historial completo
                     </Link>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      className="inline-link-btn"
+                      onClick={handleResolveUncertainAndReset}
+                      disabled={isSubmitting}
+                    >
+                      Ya verifiqué el historial · Iniciar nueva venta
+                    </button>
                   </div>
                 </div>
               )}
+
+              {/* Seccion: Cliente de la venta */}
+              <div className="buyer-section" aria-labelledby="pos-cliente-titulo">
+                <div className="buyer-section-header">
+                  <div>
+                    <h3 id="pos-cliente-titulo" className="buyer-section-title">
+                      Cliente de la venta
+                    </h3>
+                    <span className="field-hint">
+                      Por defecto se asigna Consumidor Final o puedes identificar al comprador.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={isFormLocked}
+                    onClick={() => setIsNuevoClienteOpen(true)}
+                  >
+                    + Nuevo cliente
+                  </button>
+                </div>
+
+                <div className="buyer-mode-toggle" role="radiogroup" aria-label="Tipo de cliente">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={buyerMode === 'consumidor_final'}
+                    className={`buyer-mode-btn ${
+                      buyerMode === 'consumidor_final' ? 'is-selected' : ''
+                    }`}
+                    disabled={isFormLocked}
+                    onClick={() => handleSelectBuyerMode('consumidor_final')}
+                  >
+                    Consumidor Final
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={buyerMode === 'registrado'}
+                    className={`buyer-mode-btn ${
+                      buyerMode === 'registrado' ? 'is-selected' : ''
+                    }`}
+                    disabled={isFormLocked}
+                    onClick={() => handleSelectBuyerMode('registrado')}
+                  >
+                    Cliente registrado
+                  </button>
+                </div>
+
+                {clientBannerMsg && (
+                  <div className="alert alert-success" role="status">
+                    {clientBannerMsg}
+                  </div>
+                )}
+
+                {buyerMode === 'consumidor_final' ? (
+                  <div className="buyer-selected-box buyer-cf-box">
+                    <div>
+                      <strong>Consumidor Final</strong>
+                      <div className="cell-subtext">
+                        Venta presencial sin identificación específica de cliente.
+                      </div>
+                    </div>
+                    <span className="pill pill-muted">Predeterminado</span>
+                  </div>
+                ) : (
+                  <div className="buyer-picker">
+                    {selectedCliente ? (
+                      <div className="buyer-selected-box">
+                        <div>
+                          <strong>{selectedCliente.nombreCompleto}</strong>
+                          <div className="cell-subtext">
+                            ID: <code>{selectedCliente.identificacion}</code>
+                            {selectedCliente.telefono
+                              ? ` · Tel: ${selectedCliente.telefono}`
+                              : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={isFormLocked}
+                          onClick={() => {
+                            setSelectedCliente(null);
+                            setClientBannerMsg(null);
+                          }}
+                        >
+                          Cambiar
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <input
+                          type="search"
+                          className="filter-input"
+                          placeholder="Buscar cliente por nombre, identificación o teléfono..."
+                          value={clientSearchInput}
+                          onChange={(e) => setClientSearchInput(e.target.value)}
+                          disabled={isFormLocked}
+                          aria-label="Buscar cliente registrado para la venta"
+                        />
+
+                        {clientesError && (
+                          <div className="alert alert-error" role="alert">
+                            {clientesError}
+                          </div>
+                        )}
+
+                        {isLoadingClientes ? (
+                          <p className="buyer-empty-hint">Buscando clientes registrados...</p>
+                        ) : clientesResultados.length === 0 ? (
+                          <div className="buyer-empty-hint">
+                            {debouncedClientQuery
+                              ? `No se encontraron clientes con "${debouncedClientQuery}".`
+                              : 'Todavía no hay clientes registrados.'}{' '}
+                            <button
+                              type="button"
+                              className="inline-link-btn"
+                              disabled={isFormLocked}
+                              onClick={() => setIsNuevoClienteOpen(true)}
+                            >
+                              Registrar nuevo cliente
+                            </button>
+                          </div>
+                        ) : (
+                          <ul
+                            className="buyer-results-list"
+                            aria-label="Clientes registrados disponibles"
+                          >
+                            {clientesResultados.map((c) => (
+                              <li key={c.id}>
+                                <button
+                                  type="button"
+                                  className="buyer-result-item"
+                                  disabled={isFormLocked}
+                                  onClick={() => handleSelectCliente(c)}
+                                >
+                                  <span className="buyer-result-main">
+                                    <strong>{c.nombreCompleto}</strong>
+                                    <span className="cell-subtext">
+                                      <code>{c.identificacion}</code>
+                                      {c.telefono ? ` · ${c.telefono}` : ''}
+                                    </span>
+                                  </span>
+                                  <span className="pill pill-info">Seleccionar</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {checkoutError && (
                 <div className="alert alert-error" role="alert">
@@ -790,7 +1054,7 @@ export function NuevaVentaPage() {
                             type="button"
                             className="btn btn-outline btn-sm"
                             aria-label={`Disminuir cantidad de ${item.productoNombre}`}
-                            disabled={isSubmitting || item.cantidad <= 1}
+                            disabled={isFormLocked || item.cantidad <= 1}
                             onClick={() =>
                               handleUpdateCartQuantity(item.varianteId, item.cantidad - 1)
                             }
@@ -804,7 +1068,7 @@ export function NuevaVentaPage() {
                             max={item.stockDisponible ?? undefined}
                             step={1}
                             value={item.cantidad}
-                            disabled={isSubmitting}
+                            disabled={isFormLocked}
                             aria-label={`Cantidad de ${item.productoNombre}`}
                             onChange={(e) => {
                               const parsed = Number(e.target.value);
@@ -818,7 +1082,7 @@ export function NuevaVentaPage() {
                             className="btn btn-outline btn-sm"
                             aria-label={`Aumentar cantidad de ${item.productoNombre}`}
                             disabled={
-                              isSubmitting ||
+                              isFormLocked ||
                               (item.stockDisponible !== null &&
                                 item.cantidad >= item.stockDisponible)
                             }
@@ -837,7 +1101,7 @@ export function NuevaVentaPage() {
                           className="modal-close-btn"
                           aria-label={`Quitar ${item.productoNombre} del carrito`}
                           title="Quitar artículo"
-                          disabled={isSubmitting}
+                          disabled={isFormLocked}
                           onClick={() => handleRemoveFromCart(item.varianteId)}
                         >
                           ✕
@@ -867,7 +1131,7 @@ export function NuevaVentaPage() {
                       <button
                         type="button"
                         className="inline-link-btn"
-                        disabled={isSubmitting}
+                        disabled={isFormLocked}
                         onClick={() => setMontoRecibidoInput(totalEstimado.toFixed(2))}
                       >
                         Monto exacto ({formatUsd(totalEstimado)})
@@ -884,7 +1148,7 @@ export function NuevaVentaPage() {
                       setMontoRecibidoInput(e.target.value);
                       setAwaitingConfirm(false);
                     }}
-                    disabled={isSubmitting || enrichedCart.length === 0}
+                    disabled={isFormLocked || enrichedCart.length === 0}
                     required
                   />
                 </div>
@@ -919,7 +1183,13 @@ export function NuevaVentaPage() {
                   >
                     <strong>Confirmar cobro en efectivo</strong>
                     <p>
-                      Caja <strong>#{sesionAbierta.id}</strong> ·{' '}
+                      Cliente:{' '}
+                      <strong>
+                        {buyerMode === 'registrado' && selectedCliente
+                          ? `${selectedCliente.nombreCompleto} (${selectedCliente.identificacion})`
+                          : 'Consumidor Final'}
+                      </strong>{' '}
+                      · Caja <strong>#{sesionAbierta.id}</strong> ·{' '}
                       <strong>{enrichedCart.reduce((s, i) => s + i.cantidad, 0)}</strong>{' '}
                       {enrichedCart.reduce((s, i) => s + i.cantidad, 0) === 1
                         ? 'unidad'
@@ -1004,6 +1274,7 @@ export function NuevaVentaPage() {
                     <tr>
                       <th>Comprobante</th>
                       <th>Fecha y hora</th>
+                      <th>Cliente</th>
                       <th>Artículos</th>
                       <th>Total</th>
                       <th>Recibido / Vuelto</th>
@@ -1011,12 +1282,24 @@ export function NuevaVentaPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {ventasCajaActual.map((v) => (
+                    {ventasCajaActual.map((v) => {
+                      const esCF =
+                        v.clienteEsConsumidorFinal ||
+                        v.clienteIdentificacion === CONSUMIDOR_FINAL_IDENTIFICACION;
+                      return (
                       <tr key={v.id}>
                         <td>
                           <strong>{v.numeroComprobante}</strong>
                         </td>
                         <td className="nowrap-cell">{formatDateTime(v.fecha)}</td>
+                        <td>
+                          <strong>{v.clienteNombre}</strong>
+                          {!esCF && (
+                            <div className="cell-subtext">
+                              <code>{v.clienteIdentificacion}</code>
+                            </div>
+                          )}
+                        </td>
                         <td>
                           {v.detalles
                             .map((d) => `${d.cantidad}× ${d.productoNombre}`)
@@ -1039,12 +1322,19 @@ export function NuevaVentaPage() {
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </section>
+
+          <NuevoClienteModal
+            isOpen={isNuevoClienteOpen}
+            onClose={() => setIsNuevoClienteOpen(false)}
+            onCreated={handleQuickClienteCreated}
+          />
         </>
       )}
     </div>

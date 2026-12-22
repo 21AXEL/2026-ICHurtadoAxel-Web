@@ -1,10 +1,18 @@
 package com.comercialpos.controller;
 
+import com.comercialpos.domain.entity.ArqueoDenominacion;
 import com.comercialpos.domain.entity.EstadoSesionCaja;
+import com.comercialpos.domain.entity.MedioPago;
+import com.comercialpos.domain.entity.MovimientoCaja;
+import com.comercialpos.domain.entity.OrigenMovimientoCaja;
 import com.comercialpos.domain.entity.RolUsuario;
 import com.comercialpos.domain.entity.SesionCaja;
+import com.comercialpos.domain.entity.TipoMonedaArqueo;
+import com.comercialpos.domain.entity.TipoMovimientoCaja;
 import com.comercialpos.domain.entity.Usuario;
 import com.comercialpos.exception.GlobalExceptionHandler;
+import com.comercialpos.repository.ArqueoDenominacionRepository;
+import com.comercialpos.repository.MovimientoCajaRepository;
 import com.comercialpos.repository.SesionCajaRepository;
 import com.comercialpos.repository.UsuarioRepository;
 import com.comercialpos.security.AuthCookieService;
@@ -91,6 +99,12 @@ class CajaManagementTest {
 
     @MockitoBean
     private SesionCajaRepository sesionCajaRepository;
+
+    @MockitoBean
+    private MovimientoCajaRepository movimientoCajaRepository;
+
+    @MockitoBean
+    private ArqueoDenominacionRepository arqueoDenominacionRepository;
 
     private Usuario admin;
     private Usuario encargado;
@@ -355,7 +369,292 @@ class CajaManagementTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value("Origen de solicitud no permitido"));
 
+        // Permisos en nuevos endpoints de arqueo, resumen y cierre
+        mockMvc.perform(get("/api/caja/actual/resumen")).andExpect(status().isUnauthorized());
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"denominaciones\":[{\"tipoMoneda\":\"BILLETE\",\"valorDenominacion\":10.00,\"cantidad\":1}]}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/caja/actual/resumen")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .cookie(sharedJar))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .cookie(sharedJar)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"denominaciones\":[{\"tipoMoneda\":\"BILLETE\",\"valorDenominacion\":10.00,\"cantidad\":1}]}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/caja/mis-sesiones/201/detalle")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .cookie(sharedJar))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/caja/sesiones/201/detalle")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .cookie(sharedJar))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/caja/sesiones/201/detalle")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(sharedJar))
+                .andExpect(status().isForbidden());
+
         verify(sesionCajaRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void resumenFinancieroYCierreCuadradoSinDobleConteoYSupervisionGerencial() throws Exception {
+        SesionCaja sesion = new SesionCaja(cajero1, new BigDecimal("50.00"));
+        sesion.setId(301L);
+        sesion.setFechaApertura(OffsetDateTime.now().minusHours(2));
+
+        MovimientoCaja m1 = crearMovimiento(1L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.EFECTIVO, "50.00");
+        MovimientoCaja m2 = crearMovimiento(2L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.EFECTIVO, "25.00");
+        MovimientoCaja m3 = crearMovimiento(3L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.TRANSFERENCIA, "30.00");
+        MovimientoCaja m4 = crearMovimiento(4L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.ABONO_PLAN_SEPARE, MedioPago.EFECTIVO, "10.00");
+        MovimientoCaja m5 = crearMovimiento(5L, sesion, cajero1, TipoMovimientoCaja.EGRESO, OrigenMovimientoCaja.EGRESO_MANUAL, MedioPago.EFECTIVO, "10.00");
+
+        when(sesionCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDescIdDesc(3L, EstadoSesionCaja.ABIERTA))
+                .thenReturn(Optional.of(sesion));
+        when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(3L)).thenReturn(Optional.of(sesion));
+        when(sesionCajaRepository.findWithUsuarioById(301L)).thenReturn(Optional.of(sesion));
+        when(movimientoCajaRepository.findBySesionCajaIdOrderByFechaAscIdAsc(301L))
+                .thenReturn(List.of(m1, m2, m3, m4, m5));
+        when(arqueoDenominacionRepository.existsBySesionCajaId(301L)).thenReturn(false);
+        when(arqueoDenominacionRepository.saveAllAndFlush(any())).thenAnswer(inv -> {
+            List<ArqueoDenominacion> list = inv.getArgument(0);
+            long seq = 1L;
+            for (ArqueoDenominacion a : list) {
+                a.setId(seq++);
+            }
+            return list;
+        });
+        when(sesionCajaRepository.saveAndFlush(any(SesionCaja.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 1. Consultar resumen de caja abierta: 50 + (50 + 25 + 10) - 10 = 125.00 efectivo; transferencias = 30.00
+        mockMvc.perform(get("/api/caja/actual/resumen")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sesion.id").value(301))
+                .andExpect(jsonPath("$.resumenFinanciero.montoInicial").value(50.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalVentasEfectivo").value(75.00))
+                .andExpect(jsonPath("$.resumenFinanciero.cantidadVentasEfectivo").value(2))
+                .andExpect(jsonPath("$.resumenFinanciero.totalVentasTransferencia").value(30.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalAbonosEfectivo").value(10.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalEgresosEfectivo").value(10.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalIngresosEfectivo").value(85.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalEfectivoEsperado").value(125.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalTransferencias").value(30.00))
+                .andExpect(jsonPath("$.resumenFinanciero.cantidadMovimientos").value(5))
+                .andExpect(jsonPath("$.resultadoCuadre").isEmpty());
+
+        // 2. Cierre exacto ($125.00 = 2x50 + 1x20 + 4x1 billete + 1x1 moneda) -> CUADRADA
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 50.00, "cantidad": 2 },
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 20.00, "cantidad": 1 },
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 1.00,  "cantidad": 4 },
+                                    { "tipoMoneda": "MONEDA",  "valorDenominacion": 1.00,  "cantidad": 1 }
+                                  ],
+                                  "observacionCierre": "Turno vespertino cuadrado sin novedades"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sesion.estado").value("CERRADA"))
+                .andExpect(jsonPath("$.sesion.fechaCierre").isNotEmpty())
+                .andExpect(jsonPath("$.sesion.totalEfectivoEsperado").value(125.00))
+                .andExpect(jsonPath("$.sesion.totalContadoEfectivo").value(125.00))
+                .andExpect(jsonPath("$.sesion.diferenciaEfectivo").value(0.00))
+                .andExpect(jsonPath("$.sesion.resultadoCuadre").value("CUADRADA"))
+                .andExpect(jsonPath("$.sesion.totalTransferencias").value(30.00))
+                .andExpect(jsonPath("$.resultadoCuadre").value("CUADRADA"))
+                .andExpect(jsonPath("$.arqueoDenominaciones.length()").value(4));
+
+        // 3. Otro cajero NO puede consultar detalle de la sesion 301 -> 403
+        mockMvc.perform(get("/api/caja/mis-sesiones/301/detalle")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_2)
+                        .cookie(cajero2Cookie))
+                .andExpect(status().isForbidden());
+
+        // 4. Gerente supervisa detalle completo de la sesion 301 -> 200 OK
+        when(arqueoDenominacionRepository.findBySesionCajaIdOrderByTipoMonedaAscValorDenominacionDesc(301L))
+                .thenReturn(List.of(
+                        new ArqueoDenominacion(sesion, TipoMonedaArqueo.BILLETE, new BigDecimal("50.00"), 2, new BigDecimal("100.00")),
+                        new ArqueoDenominacion(sesion, TipoMonedaArqueo.BILLETE, new BigDecimal("20.00"), 1, new BigDecimal("20.00")),
+                        new ArqueoDenominacion(sesion, TipoMonedaArqueo.BILLETE, new BigDecimal("1.00"), 4, new BigDecimal("4.00")),
+                        new ArqueoDenominacion(sesion, TipoMonedaArqueo.MONEDA, new BigDecimal("1.00"), 1, new BigDecimal("1.00"))
+                ));
+
+        mockMvc.perform(get("/api/caja/sesiones/301/detalle")
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN)
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sesion.estado").value("CERRADA"))
+                .andExpect(jsonPath("$.resultadoCuadre").value("CUADRADA"))
+                .andExpect(jsonPath("$.arqueoDenominaciones.length()").value(4));
+    }
+
+    @Test
+    void cierreDetectaFaltanteSobranteValidacionesDenominacionYCierreDuplicado() throws Exception {
+        // 1. FALTANTE ($120.00 contados vs $125.00 esperados -> -5.00)
+        SesionCaja sesionFaltante = new SesionCaja(cajero1, new BigDecimal("50.00"));
+        sesionFaltante.setId(302L);
+        MovimientoCaja venta75 = crearMovimiento(10L, sesionFaltante, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.EFECTIVO, "75.00");
+
+        when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(3L)).thenReturn(Optional.of(sesionFaltante));
+        when(movimientoCajaRepository.findBySesionCajaIdOrderByFechaAscIdAsc(302L)).thenReturn(List.of(venta75));
+        when(arqueoDenominacionRepository.existsBySesionCajaId(302L)).thenReturn(false);
+        when(arqueoDenominacionRepository.saveAllAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(sesionCajaRepository.saveAndFlush(any(SesionCaja.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 20.00, "cantidad": 6 }
+                                  ],
+                                  "observacionCierre": "Faltante de $5.00 reportado"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sesion.diferenciaEfectivo").value(-5.00))
+                .andExpect(jsonPath("$.resultadoCuadre").value("FALTANTE"));
+
+        // 2. SOBRANTE ($125.50 contados vs $125.00 esperados -> +0.50)
+        SesionCaja sesionSobrante = new SesionCaja(cajero2, new BigDecimal("50.00"));
+        sesionSobrante.setId(303L);
+        MovimientoCaja venta75C2 = crearMovimiento(11L, sesionSobrante, cajero2, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.EFECTIVO, "75.00");
+
+        when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(4L)).thenReturn(Optional.of(sesionSobrante));
+        when(movimientoCajaRepository.findBySesionCajaIdOrderByFechaAscIdAsc(303L)).thenReturn(List.of(venta75C2));
+        when(arqueoDenominacionRepository.existsBySesionCajaId(303L)).thenReturn(false);
+
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_2)
+                        .cookie(cajero2Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 100.00, "cantidad": 1 },
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 20.00,  "cantidad": 1 },
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 5.00,   "cantidad": 1 },
+                                    { "tipoMoneda": "MONEDA",  "valorDenominacion": 0.25,   "cantidad": 2 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sesion.totalContadoEfectivo").value(125.50))
+                .andExpect(jsonPath("$.sesion.diferenciaEfectivo").value(0.50))
+                .andExpect(jsonPath("$.resultadoCuadre").value("SOBRANTE"));
+
+        // 3. Cierre duplicado / sin caja abierta -> 409 Conflict
+        when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(3L)).thenReturn(Optional.empty());
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 10.00, "cantidad": 1 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        // 4. Validaciones 400: combinacion USD invalida, denominacion duplicada, cantidad negativa, lista vacia
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 0.25, "cantidad": 2 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "MONEDA", "valorDenominacion": 20.00, "cantidad": 1 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 10.00, "cantidad": 1 },
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 10.00, "cantidad": 2 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "denominaciones": [
+                                    { "tipoMoneda": "BILLETE", "valorDenominacion": 10.00, "cantidad": -1 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(withCsrf(post("/api/caja/cerrar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"denominaciones\": []}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    private MovimientoCaja crearMovimiento(
+            Long id,
+            SesionCaja sesion,
+            Usuario usuario,
+            TipoMovimientoCaja tipo,
+            OrigenMovimientoCaja origen,
+            MedioPago medio,
+            String monto
+    ) {
+        MovimientoCaja m = new MovimientoCaja();
+        m.setId(id);
+        m.setSesionCaja(sesion);
+        m.setUsuario(usuario);
+        m.setTipoMovimiento(tipo);
+        m.setOrigen(origen);
+        m.setMedioPago(medio);
+        m.setMonto(new BigDecimal(monto));
+        m.setDescripcion(origen.name());
+        m.setFecha(OffsetDateTime.now());
+        return m;
     }
 }
 

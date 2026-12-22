@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../services/apiClient';
-import { listarMisSesionesCaja, obtenerCajaActual } from '../services/cajaService';
-import type { EstadoCajaActual, SesionCajaItem } from '../types/caja';
+import {
+  listarMisSesionesCaja,
+  obtenerCajaActual,
+  obtenerResumenCajaActual,
+} from '../services/cajaService';
+import type { DetalleSesionCaja, EstadoCajaActual, SesionCajaItem } from '../types/caja';
 
 const DEFAULT_POLL_INTERVAL_MS = 5000;
 const FOCUS_DEBOUNCE_MS = 350;
@@ -11,16 +15,18 @@ const DEFAULT_MIS_SESIONES_LIMITE = 20;
 export function formatCajaError(err: unknown): string {
   if (err instanceof ApiError) {
     switch (err.status) {
+      case 0:
+        return 'No se recibió respuesta del servidor. Verifica el estado real de tu caja antes de volver a intentar.';
       case 400:
-        return err.message || 'Verifica el monto ingresado. Debe ser un valor en USD mayor o igual a 0 con máximo 2 decimales.';
+        return err.message || 'Verifica los valores ingresados para la operación de caja.';
       case 401:
         return 'Tu sesión ha expirado o no es válida. Inicia sesión nuevamente.';
       case 403:
         return err.message || 'No tienes permisos para acceder a esta operación de caja.';
       case 404:
-        return err.message || 'La sesión de caja solicitada no existe.';
+        return err.message || 'La sesión de caja solicitada no existe o ya no está abierta.';
       case 409:
-        return err.message || 'Ya tienes una sesión de caja abierta actualmente.';
+        return err.message || 'Conflicto con el estado actual de tu sesión de caja.';
       default:
         return err.message || 'No se pudo completar la operación de caja.';
     }
@@ -28,10 +34,14 @@ export function formatCajaError(err: unknown): string {
   return 'No se pudo completar la operación de caja. Intenta nuevamente.';
 }
 
-export function useMiCajaLive(limite = DEFAULT_MIS_SESIONES_LIMITE, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS) {
+export function useMiCajaLive(
+  limite = DEFAULT_MIS_SESIONES_LIMITE,
+  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS
+) {
   const navigate = useNavigate();
 
   const [estadoActual, setEstadoActual] = useState<EstadoCajaActual | null>(null);
+  const [resumenActual, setResumenActual] = useState<DetalleSesionCaja | null>(null);
   const [misSesiones, setMisSesiones] = useState<SesionCajaItem[]>([]);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -62,11 +72,29 @@ export function useMiCajaLive(limite = DEFAULT_MIS_SESIONES_LIMITE, pollInterval
           obtenerCajaActual(controller.signal),
           listarMisSesionesCaja(limite, controller.signal),
         ]);
+
+        let resumen: DetalleSesionCaja | null = null;
+        if (actual.tieneCajaAbierta) {
+          try {
+            resumen = await obtenerResumenCajaActual(controller.signal);
+          } catch (resumenErr) {
+            if (resumenErr instanceof DOMException && resumenErr.name === 'AbortError') {
+              return;
+            }
+            if (resumenErr instanceof ApiError && resumenErr.status === 404) {
+              resumen = null;
+            } else {
+              throw resumenErr;
+            }
+          }
+        }
+
         if (seq !== requestSeqRef.current) {
           return;
         }
         hasLoadedOnceRef.current = true;
         setEstadoActual(actual);
+        setResumenActual(resumen);
         setMisSesiones(sesiones);
         setError(null);
         setLastUpdatedAt(new Date());
@@ -144,6 +172,7 @@ export function useMiCajaLive(limite = DEFAULT_MIS_SESIONES_LIMITE, pollInterval
 
   return {
     estadoActual,
+    resumenActual,
     misSesiones,
     isInitialLoading,
     isRefreshing,
@@ -152,4 +181,3 @@ export function useMiCajaLive(limite = DEFAULT_MIS_SESIONES_LIMITE, pollInterval
     refreshNow,
   };
 }
-

@@ -1,5 +1,6 @@
 package com.comercialpos.dto.caja;
 
+import com.comercialpos.domain.entity.EstadoCuadreCaja;
 import com.comercialpos.domain.entity.EstadoSesionCaja;
 import com.comercialpos.domain.entity.SesionCaja;
 
@@ -18,10 +19,14 @@ public record SesionCajaResponse(
         BigDecimal totalEfectivoEsperado,
         BigDecimal totalContadoEfectivo,
         BigDecimal diferenciaEfectivo,
+        EstadoCuadreCaja resultadoCuadre,
         BigDecimal totalTransferencias,
         String observacionCierre
 ) {
     public static SesionCajaResponse fromEntity(SesionCaja sesion) {
+        EstadoCuadreCaja cuadre = sesion.getEstado() == EstadoSesionCaja.CERRADA
+                ? EstadoCuadreCaja.fromDiferencia(sesion.getDiferenciaEfectivo())
+                : null;
         return new SesionCajaResponse(
                 sesion.getId(),
                 sesion.getUsuario().getId(),
@@ -34,9 +39,9 @@ public record SesionCajaResponse(
                 sesion.getTotalEfectivoEsperado(),
                 sesion.getTotalContadoEfectivo(),
                 sesion.getDiferenciaEfectivo(),
+                cuadre,
                 sesion.getTotalTransferencias(),
                 sesion.getObservacionCierre()
         );
     }
 }
-

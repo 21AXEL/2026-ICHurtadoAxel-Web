@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { DetalleSesionCajaCard } from '../components/DetalleSesionCajaCard';
 import { VentaDetalleCard } from '../components/VentaDetalleCard';
 import { formatCajaError } from '../hooks/useMiCajaLive';
 import { useSesionesCajaLive } from '../hooks/useSesionesCajaLive';
 import { formatVentaError, useVentasLive } from '../hooks/useVentasLive';
 import { ApiError } from '../services/apiClient';
-import { obtenerSesionCajaDetalle } from '../services/cajaService';
+import { obtenerDetalleSesionSupervision } from '../services/cajaService';
+import { CONSUMIDOR_FINAL_IDENTIFICACION } from '../services/clienteService';
 import { listarUsuarios } from '../services/usuarioService';
 import { obtenerVentaPorId } from '../services/ventaService';
-import type { EstadoSesionCaja, SesionCajaItem } from '../types/caja';
+import type { DetalleSesionCaja, EstadoSesionCaja } from '../types/caja';
 import type { UsuarioItem } from '../types/usuario';
 import type { VentaItem } from '../types/venta';
 import { formatUsd } from '../utils/productPresentation';
+import { getCuadreLabel, getCuadrePillClass } from '../utils/usdDenominations';
 
 function formatDateTime(iso: string | null): string {
   if (!iso) return '—';
@@ -44,9 +47,9 @@ export function AdminVentasCajaPage() {
   const [limite, setLimite] = useState<number>(50);
   const [responsables, setResponsables] = useState<UsuarioItem[]>([]);
 
-  // Detalle consultado bajo demanda mediante GET /api/caja/sesiones/{id}
+  // Detalle financiero y arqueo USD consultado mediante GET /api/caja/sesiones/{id}/detalle
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
-  const [sessionDetail, setSessionDetail] = useState<SesionCajaItem | null>(null);
+  const [sessionDetail, setSessionDetail] = useState<DetalleSesionCaja | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
@@ -117,7 +120,7 @@ export function AdminVentasCajaPage() {
     setDetailError(null);
 
     try {
-      const detail = await obtenerSesionCajaDetalle(id, controller.signal);
+      const detail = await obtenerDetalleSesionSupervision(id, controller.signal);
       setSessionDetail(detail);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -213,9 +216,10 @@ export function AdminVentasCajaPage() {
       </div>
 
       <div className="alert alert-warning" role="status">
-        <strong>Alcance actual:</strong> Supervisión en modo solo lectura de sesiones de caja y
-        ventas presenciales en efectivo registradas por cada cajero. El arqueo por denominaciones,
-        cierre de caja y estadísticas consolidadas siguen pendientes de implementación.
+        <strong>Supervisión de solo lectura:</strong> Consulta en vivo el estado de cada turno de
+        caja, resumen financiero, arqueos USD y ventas registradas. El gerente supervisa las cifras
+        sin cerrar ni modificar directamente la caja de un cajero. El cierre mensual del negocio y
+        los informes PDF siguen pendientes de implementación.
       </div>
 
       {error && (
@@ -225,112 +229,17 @@ export function AdminVentasCajaPage() {
       )}
 
       {selectedSessionId !== null && (
-        <section className="panel-card" aria-labelledby="detalle-sesion-titulo">
-          <div className="panel-header-row">
-            <div>
-              <h2 id="detalle-sesion-titulo">Detalle de sesión de caja #{selectedSessionId}</h2>
-              <p className="panel-description">
-                Consulta en modo solo lectura desde PostgreSQL.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={closeDetail}
-            >
-              Cerrar detalle
-            </button>
+        isLoadingDetail ? (
+          <section className="panel-card">
+            <p className="empty-state">Cargando detalle financiero y arqueo de la sesión...</p>
+          </section>
+        ) : detailError ? (
+          <div className="alert alert-error" role="alert">
+            {detailError}
           </div>
-
-          {isLoadingDetail ? (
-            <p className="empty-state">Cargando detalle de la sesión...</p>
-          ) : detailError ? (
-            <div className="alert alert-error" role="alert">
-              {detailError}
-            </div>
-          ) : sessionDetail ? (
-            <>
-              <dl className="caja-detail-grid">
-                <div className="caja-detail-item">
-                  <dt>Número de sesión</dt>
-                  <dd>#{sessionDetail.id}</dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Estado</dt>
-                  <dd>
-                    <span
-                      className={`pill ${
-                        sessionDetail.estado === 'ABIERTA' ? 'pill-success' : 'pill-muted'
-                      }`}
-                    >
-                      {sessionDetail.estado}
-                    </span>
-                  </dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Responsable del turno</dt>
-                  <dd>
-                    {sessionDetail.usuarioNombre}{' '}
-                    <span className="cell-subtext-inline">(@{sessionDetail.usuarioUsername})</span>
-                  </dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Fondo inicial (USD)</dt>
-                  <dd className="caja-amount-highlight">
-                    {formatUsd(sessionDetail.montoInicial)}
-                  </dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Fecha y hora de apertura</dt>
-                  <dd>{formatDateTime(sessionDetail.fechaApertura)}</dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Fecha y hora de cierre</dt>
-                  <dd>
-                    {sessionDetail.fechaCierre
-                      ? formatDateTime(sessionDetail.fechaCierre)
-                      : 'En curso (cierre pendiente de implementación)'}
-                  </dd>
-                </div>
-              </dl>
-
-              {sessionDetail.estado === 'CERRADA' && (
-                <dl className="caja-detail-grid">
-                  {sessionDetail.totalEfectivoEsperado !== null && (
-                    <div className="caja-detail-item">
-                      <dt>Efectivo esperado</dt>
-                      <dd>{formatUsd(sessionDetail.totalEfectivoEsperado)}</dd>
-                    </div>
-                  )}
-                  {sessionDetail.totalContadoEfectivo !== null && (
-                    <div className="caja-detail-item">
-                      <dt>Efectivo contado</dt>
-                      <dd>{formatUsd(sessionDetail.totalContadoEfectivo)}</dd>
-                    </div>
-                  )}
-                  {sessionDetail.diferenciaEfectivo !== null && (
-                    <div className="caja-detail-item">
-                      <dt>Diferencia efectivo</dt>
-                      <dd>{formatUsd(sessionDetail.diferenciaEfectivo)}</dd>
-                    </div>
-                  )}
-                  {sessionDetail.totalTransferencias !== null && (
-                    <div className="caja-detail-item">
-                      <dt>Total transferencias</dt>
-                      <dd>{formatUsd(sessionDetail.totalTransferencias)}</dd>
-                    </div>
-                  )}
-                  {sessionDetail.observacionCierre && (
-                    <div className="caja-detail-item">
-                      <dt>Observación de cierre</dt>
-                      <dd>{sessionDetail.observacionCierre}</dd>
-                    </div>
-                  )}
-                </dl>
-              )}
-            </>
-          ) : null}
-        </section>
+        ) : sessionDetail ? (
+          <DetalleSesionCajaCard detail={sessionDetail} onClose={closeDetail} />
+        ) : null
       )}
 
       <section className="panel-card" aria-labelledby="supervision-sesiones-titulo">
@@ -397,6 +306,8 @@ export function AdminVentasCajaPage() {
                   <th>Responsable</th>
                   <th>Estado</th>
                   <th>Fondo inicial</th>
+                  <th>Esperado / Contado</th>
+                  <th>Cuadre</th>
                   <th>Apertura</th>
                   <th>Cierre</th>
                   <th>Detalle</th>
@@ -426,6 +337,27 @@ export function AdminVentasCajaPage() {
                     </td>
                     <td>
                       <strong>{formatUsd(sesion.montoInicial)}</strong>
+                    </td>
+                    <td className="nowrap-cell">
+                      {sesion.estado === 'CERRADA' &&
+                      sesion.totalEfectivoEsperado !== null &&
+                      sesion.totalContadoEfectivo !== null ? (
+                        <>
+                          {formatUsd(sesion.totalEfectivoEsperado)} /{' '}
+                          <strong>{formatUsd(sesion.totalContadoEfectivo)}</strong>
+                        </>
+                      ) : (
+                        <span className="cell-subtext-inline">En curso</span>
+                      )}
+                    </td>
+                    <td>
+                      {sesion.estado === 'CERRADA' && sesion.resultadoCuadre ? (
+                        <span className={getCuadrePillClass(sesion.resultadoCuadre)}>
+                          {getCuadreLabel(sesion.resultadoCuadre)}
+                        </span>
+                      ) : (
+                        <span className="cell-subtext-inline">—</span>
+                      )}
                     </td>
                     <td className="nowrap-cell">{formatDateTime(sesion.fechaApertura)}</td>
                     <td className="nowrap-cell">
@@ -539,6 +471,7 @@ export function AdminVentasCajaPage() {
                 <tr>
                   <th>Comprobante</th>
                   <th>Fecha y hora</th>
+                  <th>Cliente</th>
                   <th>Cajero responsable</th>
                   <th>Sesión</th>
                   <th>Artículos</th>
@@ -547,12 +480,24 @@ export function AdminVentasCajaPage() {
                 </tr>
               </thead>
               <tbody>
-                {ventas.map((v) => (
+                {ventas.map((v) => {
+                  const esCF =
+                    v.clienteEsConsumidorFinal ||
+                    v.clienteIdentificacion === CONSUMIDOR_FINAL_IDENTIFICACION;
+                  return (
                   <tr key={v.id} className={selectedVentaId === v.id ? 'row-selected' : ''}>
                     <td>
                       <strong>{v.numeroComprobante}</strong>
                     </td>
                     <td className="nowrap-cell">{formatDateTime(v.fecha)}</td>
+                    <td>
+                      <strong>{v.clienteNombre}</strong>
+                      {!esCF && (
+                        <div className="cell-subtext">
+                          <code>{v.clienteIdentificacion}</code>
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <strong>{v.usuarioNombre}</strong>
                       <div className="cell-subtext">@{v.usuarioUsername}</div>
@@ -580,7 +525,8 @@ export function AdminVentasCajaPage() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

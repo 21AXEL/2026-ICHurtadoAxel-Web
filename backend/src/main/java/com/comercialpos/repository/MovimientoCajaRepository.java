@@ -12,5 +12,6 @@ public interface MovimientoCajaRepository extends JpaRepository<MovimientoCaja, 
     Optional<MovimientoCaja> findByVentaId(Long ventaId);
 
     List<MovimientoCaja> findByVentaIdIn(Collection<Long> ventaIds);
-}
 
+    List<MovimientoCaja> findBySesionCajaIdOrderByFechaAscIdAsc(Long sesionCajaId);
+}

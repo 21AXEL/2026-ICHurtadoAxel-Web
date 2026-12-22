@@ -2,6 +2,8 @@ package com.comercialpos.controller;
 
 import com.comercialpos.domain.entity.EstadoSesionCaja;
 import com.comercialpos.dto.caja.AbrirCajaRequest;
+import com.comercialpos.dto.caja.CerrarCajaRequest;
+import com.comercialpos.dto.caja.DetalleSesionCajaResponse;
 import com.comercialpos.dto.caja.EstadoCajaActualResponse;
 import com.comercialpos.dto.caja.SesionCajaResponse;
 import com.comercialpos.security.AuthenticatedUser;
@@ -49,6 +51,23 @@ public class CajaController {
         return ResponseEntity.ok(cajaService.obtenerCajaActual(authenticatedUser));
     }
 
+    @GetMapping("/actual/resumen")
+    @PreAuthorize("hasAnyRole('CAJERO', 'ADMINISTRADOR')")
+    public ResponseEntity<DetalleSesionCajaResponse> obtenerResumenCajaActual(
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser
+    ) {
+        return ResponseEntity.ok(cajaService.obtenerResumenCajaActual(authenticatedUser));
+    }
+
+    @PostMapping("/cerrar")
+    @PreAuthorize("hasAnyRole('CAJERO', 'ADMINISTRADOR')")
+    public ResponseEntity<DetalleSesionCajaResponse> cerrarCaja(
+            @Valid @RequestBody CerrarCajaRequest request,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser
+    ) {
+        return ResponseEntity.ok(cajaService.cerrarCaja(request, authenticatedUser));
+    }
+
     @GetMapping("/mis-sesiones")
     @PreAuthorize("hasAnyRole('CAJERO', 'ADMINISTRADOR')")
     public ResponseEntity<List<SesionCajaResponse>> listarMisSesiones(
@@ -56,6 +75,15 @@ public class CajaController {
             @RequestParam(required = false) Integer limite
     ) {
         return ResponseEntity.ok(cajaService.listarMisSesiones(authenticatedUser, limite));
+    }
+
+    @GetMapping("/mis-sesiones/{id}/detalle")
+    @PreAuthorize("hasAnyRole('CAJERO', 'ADMINISTRADOR')")
+    public ResponseEntity<DetalleSesionCajaResponse> obtenerDetalleMiSesion(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser
+    ) {
+        return ResponseEntity.ok(cajaService.obtenerDetalleMiSesion(id, authenticatedUser));
     }
 
     @GetMapping("/sesiones")
@@ -75,5 +103,12 @@ public class CajaController {
     ) {
         return ResponseEntity.ok(cajaService.obtenerSesionPorIdSupervision(id));
     }
-}
 
+    @GetMapping("/sesiones/{id}/detalle")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    public ResponseEntity<DetalleSesionCajaResponse> obtenerDetalleSesionSupervision(
+            @PathVariable Long id
+    ) {
+        return ResponseEntity.ok(cajaService.obtenerDetalleSesionSupervision(id));
+    }
+}

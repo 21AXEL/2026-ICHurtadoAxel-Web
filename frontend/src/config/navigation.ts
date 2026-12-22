@@ -82,6 +82,7 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
       label: 'Clientes',
       to: '/cajero/clientes',
       description: 'Registro y búsqueda de clientes para ventas y Plan Separe.',
+      implemented: true,
     },
     {
       label: 'Plan Separe',
@@ -113,6 +114,7 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
       label: 'Productos',
       to: '/inventario/productos',
       description: 'Consulta del catálogo de productos, variantes y precios establecidos.',
+      implemented: true,
     },
     {
       label: 'Existencias',

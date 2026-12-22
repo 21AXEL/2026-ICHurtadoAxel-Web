@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { VentaDetalleCard } from '../components/VentaDetalleCard';
 import { formatVentaError, useVentasLive } from '../hooks/useVentasLive';
 import { ApiError } from '../services/apiClient';
+import { CONSUMIDOR_FINAL_IDENTIFICACION } from '../services/clienteService';
 import { obtenerVentaPorId } from '../services/ventaService';
 import type { VentaItem } from '../types/venta';
 import { formatUsd } from '../utils/productPresentation';
@@ -211,6 +212,7 @@ export function CajeroHistorialVentasPage() {
                 <tr>
                   <th>Comprobante</th>
                   <th>Fecha y hora</th>
+                  <th>Cliente</th>
                   <th>Caja</th>
                   <th>Artículos y cantidades</th>
                   <th>Total</th>
@@ -219,12 +221,24 @@ export function CajeroHistorialVentasPage() {
                 </tr>
               </thead>
               <tbody>
-                {ventas.map((v) => (
+                {ventas.map((v) => {
+                  const esCF =
+                    v.clienteEsConsumidorFinal ||
+                    v.clienteIdentificacion === CONSUMIDOR_FINAL_IDENTIFICACION;
+                  return (
                   <tr key={v.id} className={selectedVentaId === v.id ? 'row-selected' : ''}>
                     <td>
                       <strong>{v.numeroComprobante}</strong>
                     </td>
                     <td className="nowrap-cell">{formatDateTime(v.fecha)}</td>
+                    <td>
+                      <strong>{v.clienteNombre}</strong>
+                      {!esCF && (
+                        <div className="cell-subtext">
+                          <code>{v.clienteIdentificacion}</code>
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span className="pill pill-muted">#{v.sesionCajaId}</span>
                     </td>
@@ -252,7 +266,8 @@ export function CajeroHistorialVentasPage() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
