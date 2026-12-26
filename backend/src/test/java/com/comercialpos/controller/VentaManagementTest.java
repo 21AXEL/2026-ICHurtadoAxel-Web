@@ -54,6 +54,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -391,7 +392,7 @@ class VentaManagementTest {
                 .andExpect(jsonPath("$.detalles[0].precioUnitario").value(25.00))
                 .andExpect(jsonPath("$.detalles[0].tarifaAplicada").value("MINORISTA"));
 
-        // Rechaza tarifa MAYORISTA -> 400
+        // Rechaza tarifa MAYORISTA forzada manualmente -> 400
         mockMvc.perform(withCsrf(post("/api/ventas"))
                         .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
                         .header(VentaController.IDEMPOTENCY_KEY_HEADER, "venta-mayorista-0001")
@@ -405,10 +406,10 @@ class VentaManagementTest {
                                 }
                                 """))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("MINORISTA")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("automáticamente")));
 
-        // Rechaza medio de pago TRANSFERENCIA o TARJETA -> 400
-        for (String medio : List.of("TRANSFERENCIA", "TARJETA")) {
+        // Rechaza medios de pago no admitidos -> 400
+        for (String medio : List.of("CHEQUE", "MIXTO", "CRIPTO")) {
             mockMvc.perform(withCsrf(post("/api/ventas"))
                             .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
                             .header(VentaController.IDEMPOTENCY_KEY_HEADER, "venta-medio-" + medio)
@@ -417,15 +418,532 @@ class VentaManagementTest {
                             .content("""
                                     {
                                       "items": [{ "varianteId": 100, "cantidad": 1 }],
-                                      "montoRecibido": 25.00,
+                                      "referenciaPago": "REF-INVALIDA-01",
                                       "medioPago": "%s"
                                     }
                                     """.formatted(medio)))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("EFECTIVO")));
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("EFECTIVO, TRANSFERENCIA y TARJETA")));
         }
 
         verify(ventaRepository, times(1)).saveAndFlush(any(Venta.class));
+    }
+
+    @Test
+    void ventasPorTransferenciaYTarjetaValidanReferenciaNoCalculanVueltoYRegistranMedioExacto() throws Exception {
+        stubSuccessfulPersistence();
+
+        // 1. Venta valida por TRANSFERENCIA: sin montoRecibido ni vuelto, referencia obligatoria (trim aplicado)
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "venta-transf-val-0001")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [
+                                    { "varianteId": 100, "cantidad": 2 }
+                                  ],
+                                  "medioPago": "TRANSFERENCIA",
+                                  "referenciaPago": "  TRF-PICHINCHA-004512  "
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.numeroComprobante").value("VTA-000001"))
+                .andExpect(jsonPath("$.medioPago").value("TRANSFERENCIA"))
+                .andExpect(jsonPath("$.total").value(50.00))
+                .andExpect(jsonPath("$.montoRecibido").doesNotExist())
+                .andExpect(jsonPath("$.vuelto").doesNotExist())
+                .andExpect(jsonPath("$.referenciaPago").value("TRF-PICHINCHA-004512"));
+
+        assertThat(varianteZapato.getStockFisico()).isEqualTo(18);
+
+        // 2. Venta valida por TARJETA: sin montoRecibido ni vuelto, referencia obligatoria
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "venta-tarjeta-val-0002")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [
+                                    { "varianteId": 100, "cantidad": 1 }
+                                  ],
+                                  "medioPago": "TARJETA",
+                                  "referenciaPago": "AUTH-884921-LOTE04"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.numeroComprobante").value("VTA-000002"))
+                .andExpect(jsonPath("$.medioPago").value("TARJETA"))
+                .andExpect(jsonPath("$.total").value(25.00))
+                .andExpect(jsonPath("$.montoRecibido").doesNotExist())
+                .andExpect(jsonPath("$.vuelto").doesNotExist())
+                .andExpect(jsonPath("$.referenciaPago").value("AUTH-884921-LOTE04"));
+
+        assertThat(varianteZapato.getStockFisico()).isEqualTo(17);
+
+        ArgumentCaptor<MovimientoCaja> movCaptor = ArgumentCaptor.forClass(MovimientoCaja.class);
+        verify(movimientoCajaRepository, times(2)).save(movCaptor.capture());
+        assertThat(movCaptor.getAllValues().get(0).getMedioPago()).isEqualTo(MedioPago.TRANSFERENCIA);
+        assertThat(movCaptor.getAllValues().get(0).getMonto()).isEqualByComparingTo("50.00");
+        assertThat(movCaptor.getAllValues().get(1).getMedioPago()).isEqualTo(MedioPago.TARJETA);
+        assertThat(movCaptor.getAllValues().get(1).getMonto()).isEqualByComparingTo("25.00");
+
+        // 3. Validaciones 400: referencia faltante/corta/larga/control, montoRecibido en no-efectivo, referencia en efectivo
+        String ref81 = "R".repeat(81);
+        for (String badPayload : List.of(
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TRANSFERENCIA\"}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TARJETA\",\"referenciaPago\":\"   \"}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TRANSFERENCIA\",\"referenciaPago\":\"AB\"}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TARJETA\",\"referenciaPago\":\"" + ref81 + "\"}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TARJETA\",\"referenciaPago\":\"AUTH\\n1234\"}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TRANSFERENCIA\",\"referenciaPago\":\"TRF-0001\",\"montoRecibido\":25.00}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"TARJETA\",\"referenciaPago\":\"AUTH-001\",\"montoRecibido\":25.00}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"EFECTIVO\",\"montoRecibido\":25.00,\"referenciaPago\":\"REF-NO-PERMITIDA\"}",
+                "{\"items\":[{\"varianteId\":100,\"cantidad\":1}],\"medioPago\":\"EFECTIVO\"}"
+        )) {
+            mockMvc.perform(withCsrf(post("/api/ventas"))
+                            .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                            .header(VentaController.IDEMPOTENCY_KEY_HEADER, "venta-pago-bad-0001")
+                            .cookie(cajero1Cookie)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(badPayload))
+                    .andExpect(status().isBadRequest());
+        }
+
+        // Ninguna validacion fallida debe crear ventas ni descontar stock
+        verify(ventaRepository, times(2)).saveAndFlush(any(Venta.class));
+        assertThat(varianteZapato.getStockFisico()).isEqualTo(17);
+    }
+
+    @Test
+    void idempotenciaMultiMedioYRetrocompatibilidadConHashesHistoricosV1YV2() throws Exception {
+        stubSuccessfulPersistence();
+
+        // 1. Replay y conflicto 409 en venta por TRANSFERENCIA (cambio de referencia o de medioPago -> 409)
+        String keyTrf = "venta-idem-trf-0001";
+        String bodyTrf = """
+                {
+                  "items": [{ "varianteId": 100, "cantidad": 1 }],
+                  "medioPago": "TRANSFERENCIA",
+                  "referenciaPago": "TRF-001234"
+                }
+                """;
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, keyTrf)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyTrf))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.medioPago").value("TRANSFERENCIA"))
+                .andExpect(jsonPath("$.referenciaPago").value("TRF-001234"));
+
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, keyTrf)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyTrf))
+                .andExpect(status().isOk())
+                .andExpect(header().string(VentaController.IDEMPOTENT_REPLAY_HEADER, "true"))
+                .andExpect(jsonPath("$.referenciaPago").value("TRF-001234"));
+
+        // Misma clave con otra referencia -> 409 Conflict
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, keyTrf)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 1 }],
+                                  "medioPago": "TRANSFERENCIA",
+                                  "referenciaPago": "TRF-999999"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        // Misma clave cambiando medioPago a TARJETA -> 409 Conflict
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, keyTrf)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 1 }],
+                                  "medioPago": "TARJETA",
+                                  "referenciaPago": "TRF-001234"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        // 2. Retrocompatibilidad con venta historica persistida con formato v1 (Consumidor Final, caja ya cerrada)
+        TreeMap<Long, Integer> itemsV1 = new TreeMap<>(Map.of(100L, 2));
+        String hashLegacyV1 = VentaService.computeLegacyRequestHashSha256V1(
+                itemsV1, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("100.00")
+        );
+        Venta ventaHistoricaV1 = new Venta(
+                "VTA-000001", sesionCajero1, cajero1, consumidorFinal,
+                new BigDecimal("50.00"), MedioPago.EFECTIVO,
+                new BigDecimal("100.00"), new BigDecimal("50.00"), null,
+                "legacy-key-v1-0001", hashLegacyV1
+        );
+        ventaHistoricaV1.setId(801L);
+        DetalleVenta detV1 = new DetalleVenta(ventaHistoricaV1, varianteZapato, 2, TarifaAplicada.MINORISTA, new BigDecimal("25.00"), new BigDecimal("50.00"));
+        detV1.setId(951L);
+        MovimientoCaja movV1 = MovimientoCaja.ingresoPorVenta(sesionCajero1, cajero1, ventaHistoricaV1, MedioPago.EFECTIVO, new BigDecimal("50.00"), "Venta VTA-000001");
+        movV1.setId(751L);
+
+        // 3. Retrocompatibilidad con venta historica persistida con formato v2 (con clienteId=21, caja ya cerrada)
+        Cliente clienteAna = new Cliente("0801234567", "Ana Lucía Paredes", "0998877665", false);
+        clienteAna.setId(21L);
+        TreeMap<Long, Integer> itemsV2 = new TreeMap<>(Map.of(100L, 1));
+        String hashLegacyV2 = VentaService.computeLegacyRequestHashSha256V2(
+                itemsV2, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"), 21L
+        );
+        Venta ventaHistoricaV2 = new Venta(
+                "VTA-000002", sesionCajero1, cajero1, clienteAna,
+                new BigDecimal("25.00"), MedioPago.EFECTIVO,
+                new BigDecimal("50.00"), new BigDecimal("25.00"), null,
+                "legacy-key-v2-0002", hashLegacyV2
+        );
+        ventaHistoricaV2.setId(802L);
+        DetalleVenta detV2 = new DetalleVenta(ventaHistoricaV2, varianteZapato, 1, TarifaAplicada.MINORISTA, new BigDecimal("25.00"), new BigDecimal("25.00"));
+        detV2.setId(952L);
+        MovimientoCaja movV2 = MovimientoCaja.ingresoPorVenta(sesionCajero1, cajero1, ventaHistoricaV2, MedioPago.EFECTIVO, new BigDecimal("25.00"), "Venta VTA-000002");
+        movV2.setId(752L);
+
+        // Simular caja cerrada para comprobar recuperacion historica aun tras cierre
+        when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(3L)).thenReturn(Optional.empty());
+        when(ventaRepository.findWithRelacionesByUsuarioIdAndIdempotencyKey(3L, "legacy-key-v1-0001"))
+                .thenReturn(Optional.of(ventaHistoricaV1));
+        when(detalleVentaRepository.findByVentaIdOrderByIdAsc(801L)).thenReturn(List.of(detV1));
+        when(movimientoCajaRepository.findByVentaId(801L)).thenReturn(Optional.of(movV1));
+
+        when(ventaRepository.findWithRelacionesByUsuarioIdAndIdempotencyKey(3L, "legacy-key-v2-0002"))
+                .thenReturn(Optional.of(ventaHistoricaV2));
+        when(detalleVentaRepository.findByVentaIdOrderByIdAsc(802L)).thenReturn(List.of(detV2));
+        when(movimientoCajaRepository.findByVentaId(802L)).thenReturn(Optional.of(movV2));
+
+        // Replay exacto de venta historica v1 -> 200 OK + X-Idempotent-Replay: true
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "legacy-key-v1-0001")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 2 }],
+                                  "montoRecibido": 100.00,
+                                  "medioPago": "EFECTIVO",
+                                  "tarifa": "MINORISTA"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(header().string(VentaController.IDEMPOTENT_REPLAY_HEADER, "true"))
+                .andExpect(jsonPath("$.numeroComprobante").value("VTA-000001"))
+                .andExpect(jsonPath("$.vuelto").value(50.00));
+
+        // Alterar payload sobre clave historica v1 (agregar clienteId o cambiar medioPago) -> 409 Conflict
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "legacy-key-v1-0001")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 2 }],
+                                  "montoRecibido": 100.00,
+                                  "medioPago": "EFECTIVO",
+                                  "tarifa": "MINORISTA",
+                                  "clienteId": 21
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "legacy-key-v1-0001")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 2 }],
+                                  "medioPago": "TRANSFERENCIA",
+                                  "referenciaPago": "TRF-001122"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        // Replay exacto de venta historica v2 (clienteId=21) -> 200 OK + X-Idempotent-Replay: true
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "legacy-key-v2-0002")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 1 }],
+                                  "montoRecibido": 50.00,
+                                  "medioPago": "EFECTIVO",
+                                  "tarifa": "MINORISTA",
+                                  "clienteId": 21
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(header().string(VentaController.IDEMPOTENT_REPLAY_HEADER, "true"))
+                .andExpect(jsonPath("$.numeroComprobante").value("VTA-000002"))
+                .andExpect(jsonPath("$.clienteId").value(21));
+
+        // Alterar payload sobre clave historica v2 (quitar clienteId o cambiar monto) -> 409 Conflict
+        // 4. Retrocompatibilidad con venta historica persistida con formato v3 (TRANSFERENCIA sin totalEsperado, caja ya cerrada)
+        TreeMap<Long, Integer> itemsV3 = new TreeMap<>(Map.of(100L, 1));
+        String hashLegacyV3 = VentaService.computeLegacyRequestHashSha256V3(
+                itemsV3, MedioPago.TRANSFERENCIA, TarifaAplicada.MINORISTA, null, "001234567", null
+        );
+        Venta ventaHistoricaV3 = new Venta(
+                "VTA-000004", sesionCajero1, cajero1, consumidorFinal,
+                new BigDecimal("25.00"), MedioPago.TRANSFERENCIA,
+                null, null, "001234567",
+                "legacy-key-v3-0004", hashLegacyV3
+        );
+        ventaHistoricaV3.setId(804L);
+        DetalleVenta detV3 = new DetalleVenta(ventaHistoricaV3, varianteZapato, 1, TarifaAplicada.MINORISTA, new BigDecimal("25.00"), new BigDecimal("25.00"));
+        detV3.setId(954L);
+        MovimientoCaja movV3 = MovimientoCaja.ingresoPorVenta(sesionCajero1, cajero1, ventaHistoricaV3, MedioPago.TRANSFERENCIA, new BigDecimal("25.00"), "Venta VTA-000004");
+        movV3.setId(754L);
+
+        when(ventaRepository.findWithRelacionesByUsuarioIdAndIdempotencyKey(3L, "legacy-key-v3-0004"))
+                .thenReturn(Optional.of(ventaHistoricaV3));
+        when(detalleVentaRepository.findByVentaIdOrderByIdAsc(804L)).thenReturn(List.of(detV3));
+        when(movimientoCajaRepository.findByVentaId(804L)).thenReturn(Optional.of(movV3));
+
+        // Replay exacto de venta historica v3 (TRANSFERENCIA) -> 200 OK + X-Idempotent-Replay: true
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "legacy-key-v3-0004")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 1 }],
+                                  "medioPago": "TRANSFERENCIA",
+                                  "tarifa": "MINORISTA",
+                                  "referenciaPago": "001234567"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(header().string(VentaController.IDEMPOTENT_REPLAY_HEADER, "true"))
+                .andExpect(jsonPath("$.numeroComprobante").value("VTA-000004"))
+                .andExpect(jsonPath("$.referenciaPago").value("001234567"));
+
+        // Alterar payload sobre clave historica v3 (cambiar referenciaPago) -> 409 Conflict
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "legacy-key-v3-0004")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 1 }],
+                                  "medioPago": "TRANSFERENCIA",
+                                  "tarifa": "MINORISTA",
+                                  "referenciaPago": "009999999"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void evaluacionMayoristaAutomaticaPorProductoAgrupandoVariantesYCarritosMixtos() throws Exception {
+        stubSuccessfulPersistence();
+
+        // Segunda variante del MISMO producto prodZapato (talla 40, minorista $26, mayorista $22)
+        VarianteProducto varianteZapato40 = new VarianteProducto(
+                prodZapato, "ZAP-NEG-40", "Negro / Talla 40",
+                new BigDecimal("26.00"), new BigDecimal("22.00"), true
+        );
+        varianteZapato40.setId(101L);
+        varianteZapato40.setStockFisico(15);
+        varianteZapato40.setStockReservado(0);
+        when(varianteRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(varianteZapato40));
+        when(varianteRepository.findWithProductoById(100L)).thenReturn(Optional.of(varianteZapato));
+        when(varianteRepository.findWithProductoById(101L)).thenReturn(Optional.of(varianteZapato40));
+        when(varianteRepository.findWithProductoById(200L)).thenReturn(Optional.of(varianteMedia));
+
+        // 1. Producto SIN minimo (null) con 5 unidades -> siempre MINORISTA (5 x $25 = $125)
+        prodZapato.setCantidadMinimaMayorista(null);
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "vta-may-sinmin-01")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"varianteId\":100,\"cantidad\":5}],\"montoRecibido\":130.00}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.total").value(125.00))
+                .andExpect(jsonPath("$.vuelto").value(5.00))
+                .andExpect(jsonPath("$.detalles[0].tarifaAplicada").value("MINORISTA"))
+                .andExpect(jsonPath("$.detalles[0].precioUnitario").value(25.00));
+
+        // 2. Configurar minimo mayorista = 3 en prodZapato y minimo = 6 en prodMedias
+        prodZapato.setCantidadMinimaMayorista(3);
+        varianteMedia.getProducto().setCantidadMinimaMayorista(6);
+
+        // 2a. Cantidad inferior al minimo (2 zapatos) -> MINORISTA (2 x $25 = $50)
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "vta-may-menor-02")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"varianteId\":100,\"cantidad\":2}],\"montoRecibido\":50.00}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.total").value(50.00))
+                .andExpect(jsonPath("$.detalles[0].tarifaAplicada").value("MINORISTA"));
+
+        // 2b. Carrito mixto agrupando 2 tallas distintas del mismo producto (1x T39 + 2x T40 = 3 zapatos >= 3 -> MAYORISTA)
+        //     + 2 medias (2 < 6 -> MINORISTA) enviando incluso tarifa="MINORISTA" (no elude regla automatica)
+        //     Total = 1*$21.00 + 2*$22.00 + 2*$4.75 = $21.00 + $44.00 + $9.50 = $74.50; recibido $80.00 -> vuelto $5.50
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "vta-may-mixto-03")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [
+                                    { "varianteId": 100, "cantidad": 1 },
+                                    { "varianteId": 101, "cantidad": 2 },
+                                    { "varianteId": 200, "cantidad": 2 }
+                                  ],
+                                  "montoRecibido": 80.00,
+                                  "medioPago": "EFECTIVO",
+                                  "tarifa": "MINORISTA",
+                                  "totalEsperado": 74.50
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.total").value(74.50))
+                .andExpect(jsonPath("$.vuelto").value(5.50))
+                .andExpect(jsonPath("$.detalles[0].sku").value("ZAP-NEG-39"))
+                .andExpect(jsonPath("$.detalles[0].tarifaAplicada").value("MAYORISTA"))
+                .andExpect(jsonPath("$.detalles[0].precioUnitario").value(21.00))
+                .andExpect(jsonPath("$.detalles[1].sku").value("ZAP-NEG-40"))
+                .andExpect(jsonPath("$.detalles[1].tarifaAplicada").value("MAYORISTA"))
+                .andExpect(jsonPath("$.detalles[1].precioUnitario").value(22.00))
+                .andExpect(jsonPath("$.detalles[2].sku").value("MED-BLA-UNI"))
+                .andExpect(jsonPath("$.detalles[2].tarifaAplicada").value("MINORISTA"))
+                .andExpect(jsonPath("$.detalles[2].precioUnitario").value(4.75));
+
+        // 2c. Cantidad superior al minimo (4 zapatos) por TRANSFERENCIA con totalEsperado exacto ($84.00) -> 201
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "vta-may-transf-04")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 4 }],
+                                  "medioPago": "TRANSFERENCIA",
+                                  "tarifa": "AUTO",
+                                  "referenciaPago": "001234567",
+                                  "totalEsperado": 84.00
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.total").value(84.00))
+                .andExpect(jsonPath("$.medioPago").value("TRANSFERENCIA"))
+                .andExpect(jsonPath("$.montoRecibido").doesNotExist())
+                .andExpect(jsonPath("$.vuelto").doesNotExist())
+                .andExpect(jsonPath("$.detalles[0].tarifaAplicada").value("MAYORISTA"));
+    }
+
+    @Test
+    void cotizacionNoEscribeEnBdYRechaza409SiCambiaPrecioOReglaAntesDeConfirmar() throws Exception {
+        VarianteProducto varianteZapato40 = new VarianteProducto(
+                prodZapato, "ZAP-NEG-40", "Negro / Talla 40",
+                new BigDecimal("26.00"), new BigDecimal("22.00"), true
+        );
+        varianteZapato40.setId(101L);
+        varianteZapato40.setStockFisico(10);
+
+        prodZapato.setCantidadMinimaMayorista(3);
+        varianteMedia.getProducto().setCantidadMinimaMayorista(6);
+
+        when(varianteRepository.findWithProductoById(100L)).thenReturn(Optional.of(varianteZapato));
+        when(varianteRepository.findWithProductoById(101L)).thenReturn(Optional.of(varianteZapato40));
+        when(varianteRepository.findWithProductoById(200L)).thenReturn(Optional.of(varianteMedia));
+        when(varianteRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(varianteZapato));
+        when(varianteRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(varianteZapato40));
+        when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(3L)).thenReturn(Optional.of(sesionCajero1));
+        when(ventaRepository.findWithRelacionesByUsuarioIdAndIdempotencyKey(anyLong(), anyString()))
+                .thenReturn(Optional.empty());
+
+        // 1. Cotizacion protegida: 1x T39 ($21) + 2x T40 ($44) + 1x Medias ($4.75) = $69.75 vs minorista $81.75 (ahorro $12.00)
+        mockMvc.perform(withCsrf(post("/api/ventas/cotizar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [
+                                    { "varianteId": 100, "cantidad": 1 },
+                                    { "varianteId": 101, "cantidad": 2 },
+                                    { "varianteId": 200, "cantidad": 1 }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(69.75))
+                .andExpect(jsonPath("$.totalMinorista").value(81.75))
+                .andExpect(jsonPath("$.ahorroMayoristaTotal").value(12.00))
+                .andExpect(jsonPath("$.contieneTarifaMayorista").value(true))
+                .andExpect(jsonPath("$.lineas.length()").value(3))
+                .andExpect(jsonPath("$.lineas[0].tarifaAplicada").value("MAYORISTA"))
+                .andExpect(jsonPath("$.lineas[0].cantidadTotalProducto").value(3))
+                .andExpect(jsonPath("$.lineas[2].tarifaAplicada").value("MINORISTA"))
+                .andExpect(jsonPath("$.lineas[2].ahorroMayorista").value(0.00));
+
+        // Sin sesion -> 401; ENCARGADO_INVENTARIO -> 403
+        mockMvc.perform(withCsrf(post("/api/ventas/cotizar"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"varianteId\":100,\"cantidad\":1}]}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(withCsrf(post("/api/ventas/cotizar"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .cookie(encargadoCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"varianteId\":100,\"cantidad\":1}]}"))
+                .andExpect(status().isForbidden());
+
+        // 2. El Gerente cambia la regla mayorista a 6 (ahora 3 zapatos valen $75.00 en lugar de $63.00 cotizados)
+        //    Intentar confirmar por TARJETA o TRANSFERENCIA con totalEsperado=63.00 -> 409 Conflict sin escribir nada!
+        prodZapato.setCantidadMinimaMayorista(6);
+        mockMvc.perform(withCsrf(post("/api/ventas"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
+                        .header(VentaController.IDEMPOTENCY_KEY_HEADER, "vta-precio-desact-01")
+                        .cookie(cajero1Cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "items": [{ "varianteId": 100, "cantidad": 3 }],
+                                  "medioPago": "TARJETA",
+                                  "referenciaPago": "AUTH-778899",
+                                  "totalEsperado": 63.00
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("cotizado: $63.00")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("vigente: $75.00")));
+
+        // 3. Ni cotizacion ni rechazo 409 deben descontar stock, consumir secuencia ni guardar ventas/movimientos
+        assertThat(varianteZapato.getStockFisico()).isEqualTo(20);
+        verify(ventaRepository, never()).nextComprobanteSequence();
+        verify(ventaRepository, never()).saveAndFlush(any());
+        verify(movimientoCajaRepository, never()).save(any());
+        verify(varianteRepository, never()).save(any());
     }
 
     @Test

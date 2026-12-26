@@ -20,7 +20,7 @@ export function formatVentaError(err: unknown): string {
       case 0:
         return 'No se recibió respuesta del servidor. Verifica el historial de ventas antes de reintentar para evitar duplicados.';
       case 400:
-        return err.message || 'Verifica los artículos, cantidades y efectivo recibido.';
+        return err.message || 'Verifica los artículos, cantidades, medio de pago y datos de cobro.';
       case 401:
         return 'Tu sesión ha expirado o no es válida. Inicia sesión nuevamente.';
       case 403:

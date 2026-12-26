@@ -21,6 +21,7 @@ public record SesionCajaResponse(
         BigDecimal diferenciaEfectivo,
         EstadoCuadreCaja resultadoCuadre,
         BigDecimal totalTransferencias,
+        BigDecimal totalTarjetas,
         String observacionCierre
 ) {
     public static SesionCajaResponse fromEntity(SesionCaja sesion) {
@@ -41,6 +42,7 @@ public record SesionCajaResponse(
                 sesion.getDiferenciaEfectivo(),
                 cuadre,
                 sesion.getTotalTransferencias(),
+                sesion.getTotalTarjetas(),
                 sesion.getObservacionCierre()
         );
     }

@@ -137,8 +137,11 @@ public class CatalogoService {
         String nombre = normalizeRequiredText(request.nombre(), "El nombre del producto es obligatorio", 2, 150);
         String descripcion = normalizeOptionalText(request.descripcion());
         boolean activo = request.activo() == null || request.activo();
+        Integer cantidadMinimaMayorista = normalizeCantidadMinimaMayorista(request.cantidadMinimaMayorista());
 
-        Producto saved = productoRepository.save(new Producto(categoria, nombre, descripcion, activo));
+        Producto saved = productoRepository.save(
+                new Producto(categoria, nombre, descripcion, activo, cantidadMinimaMayorista)
+        );
         return ProductoResponse.fromEntity(saved, Collections.emptyList());
     }
 
@@ -156,10 +159,12 @@ public class CatalogoService {
 
         String nombre = normalizeRequiredText(request.nombre(), "El nombre del producto es obligatorio", 2, 150);
         String descripcion = normalizeOptionalText(request.descripcion());
+        Integer cantidadMinimaMayorista = normalizeCantidadMinimaMayorista(request.cantidadMinimaMayorista());
 
         producto.setCategoria(categoria);
         producto.setNombre(nombre);
         producto.setDescripcion(descripcion);
+        producto.setCantidadMinimaMayorista(cantidadMinimaMayorista);
         if (request.activo() != null) {
             producto.setActivo(request.activo());
         }
@@ -215,6 +220,7 @@ public class CatalogoService {
         String atributo = normalizeAtributo(request.atributo());
         BigDecimal precioMinorista = normalizePrice(request.precioMinorista(), "precio minorista");
         BigDecimal precioMayorista = normalizePrice(request.precioMayorista(), "precio mayorista");
+        validateCoherenciaPrecios(precioMinorista, precioMayorista);
         boolean activo = request.activo() == null || request.activo();
 
         // Stock siempre inicia en 0; las entradas y ajustes se registran desde el modulo de inventario.
@@ -243,6 +249,7 @@ public class CatalogoService {
         String atributo = normalizeAtributo(request.atributo());
         BigDecimal precioMinorista = normalizePrice(request.precioMinorista(), "precio minorista");
         BigDecimal precioMayorista = normalizePrice(request.precioMayorista(), "precio mayorista");
+        validateCoherenciaPrecios(precioMinorista, precioMayorista);
 
         // No se modifica stockFisico ni stockReservado desde el catalogo.
         variante.setSku(sku);
@@ -293,6 +300,33 @@ public class CatalogoService {
             throw new BusinessValidationException("El " + label + " debe ser mayor a 0");
         }
         return raw.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private void validateCoherenciaPrecios(BigDecimal precioMinorista, BigDecimal precioMayorista) {
+        if (precioMayorista.compareTo(precioMinorista) > 0) {
+            throw new BusinessValidationException(
+                    "El precio mayorista ($" + precioMayorista.toPlainString()
+                            + ") no puede ser superior al precio minorista ($"
+                            + precioMinorista.toPlainString() + ")"
+            );
+        }
+    }
+
+    private Integer normalizeCantidadMinimaMayorista(Integer raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw < 2) {
+            throw new BusinessValidationException(
+                    "La cantidad mínima mayorista debe ser al menos 2 unidades o quedar vacía (solo minorista)"
+            );
+        }
+        if (raw > 100000) {
+            throw new BusinessValidationException(
+                    "La cantidad mínima mayorista no puede superar 100000 unidades"
+            );
+        }
+        return raw;
     }
 }
 

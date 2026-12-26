@@ -48,6 +48,12 @@ export function DetalleSesionCajaCard({
       ? sesion.totalTransferencias
       : resumen.totalTransferencias;
 
+  const isHistoricalNullTarjetas = esCerrada && sesion.totalTarjetas === null;
+  const totalTarjetas =
+    esCerrada && sesion.totalTarjetas !== null
+      ? sesion.totalTarjetas
+      : resumen.totalTarjetas;
+
   return (
     <section
       className={`panel-card ${isCloseConfirmation ? 'venta-confirm-card' : ''}`}
@@ -119,17 +125,29 @@ export function DetalleSesionCajaCard({
               </span>
             </dd>
           </div>
-          {(resumen.totalVentasTransferencia > 0 || resumen.cantidadVentasTransferencia > 0) && (
-            <div className="caja-detail-item">
-              <dt>Ventas por transferencia</dt>
-              <dd>
-                {formatUsd(resumen.totalVentasTransferencia)}{' '}
-                <span className="cell-subtext-inline">
-                  ({resumen.cantidadVentasTransferencia})
-                </span>
-              </dd>
-            </div>
-          )}
+          <div className="caja-detail-item">
+            <dt>Transferencias (fuera de gaveta)</dt>
+            <dd>
+              {formatUsd(totalTransferencias)}{' '}
+              <span className="cell-subtext-inline">
+                ({resumen.cantidadVentasTransferencia}{' '}
+                {resumen.cantidadVentasTransferencia === 1 ? 'venta' : 'ventas'})
+              </span>
+            </dd>
+          </div>
+          <div className="caja-detail-item">
+            <dt>Tarjetas (fuera de gaveta)</dt>
+            <dd>
+              {formatUsd(totalTarjetas)}{' '}
+              <span className="cell-subtext-inline">
+                {isHistoricalNullTarjetas
+                  ? '(cierre histórico previo a V4)'
+                  : `(${resumen.cantidadVentasTarjeta} ${
+                      resumen.cantidadVentasTarjeta === 1 ? 'venta' : 'ventas'
+                    })`}
+              </span>
+            </dd>
+          </div>
           {(resumen.totalAbonosEfectivo > 0 || resumen.cantidadAbonosEfectivo > 0) && (
             <div className="caja-detail-item">
               <dt>Abonos Plan Separe (efectivo)</dt>
@@ -148,6 +166,15 @@ export function DetalleSesionCajaCard({
               </dd>
             </div>
           )}
+          {(resumen.totalAbonosTarjeta > 0 || resumen.cantidadAbonosTarjeta > 0) && (
+            <div className="caja-detail-item">
+              <dt>Abonos Plan Separe (tarjeta)</dt>
+              <dd>
+                {formatUsd(resumen.totalAbonosTarjeta)}{' '}
+                <span className="cell-subtext-inline">({resumen.cantidadAbonosTarjeta})</span>
+              </dd>
+            </div>
+          )}
           {(resumen.totalEgresosEfectivo > 0 || resumen.cantidadEgresosEfectivo > 0) && (
             <div className="caja-detail-item">
               <dt>Egresos manuales (efectivo)</dt>
@@ -158,11 +185,7 @@ export function DetalleSesionCajaCard({
             </div>
           )}
           <div className="caja-detail-item">
-            <dt>Total transferencias (separado)</dt>
-            <dd>{formatUsd(totalTransferencias)}</dd>
-          </div>
-          <div className="caja-detail-item">
-            <dt>Efectivo esperado en caja</dt>
+            <dt>Efectivo físico esperado en caja</dt>
             <dd className="caja-amount-highlight">{formatUsd(efectivoEsperado)}</dd>
           </div>
         </dl>

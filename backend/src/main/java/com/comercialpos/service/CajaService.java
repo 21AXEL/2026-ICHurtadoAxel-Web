@@ -245,6 +245,7 @@ public class CajaService {
         sesion.setTotalContadoEfectivo(totalContadoEfectivo);
         sesion.setDiferenciaEfectivo(diferenciaEfectivo);
         sesion.setTotalTransferencias(resumen.totalTransferencias());
+        sesion.setTotalTarjetas(resumen.totalTarjetas());
         sesion.setObservacionCierre(observacionCierre);
 
         SesionCaja sesionCerrada = sesionCajaRepository.saveAndFlush(sesion);
@@ -365,11 +366,15 @@ public class CajaService {
         int cantidadVentasEfectivo = 0;
         BigDecimal totalVentasTransferencia = CERO_USD;
         int cantidadVentasTransferencia = 0;
+        BigDecimal totalVentasTarjeta = CERO_USD;
+        int cantidadVentasTarjeta = 0;
 
         BigDecimal totalAbonosEfectivo = CERO_USD;
         int cantidadAbonosEfectivo = 0;
         BigDecimal totalAbonosTransferencia = CERO_USD;
         int cantidadAbonosTransferencia = 0;
+        BigDecimal totalAbonosTarjeta = CERO_USD;
+        int cantidadAbonosTarjeta = 0;
 
         BigDecimal totalEgresosEfectivo = CERO_USD;
         int cantidadEgresosEfectivo = 0;
@@ -384,6 +389,13 @@ public class CajaService {
                 } else if (mov.getMedioPago() == MedioPago.TRANSFERENCIA) {
                     totalVentasTransferencia = totalVentasTransferencia.add(monto);
                     cantidadVentasTransferencia++;
+                } else if (mov.getMedioPago() == MedioPago.TARJETA) {
+                    totalVentasTarjeta = totalVentasTarjeta.add(monto);
+                    cantidadVentasTarjeta++;
+                } else {
+                    throw new BusinessValidationException(
+                            "Se detectó un movimiento de venta con medio de pago inconsistente (id " + mov.getId() + ")"
+                    );
                 }
             } else if (mov.getOrigen() == OrigenMovimientoCaja.ABONO_PLAN_SEPARE
                     && mov.getTipoMovimiento() == TipoMovimientoCaja.INGRESO) {
@@ -393,6 +405,13 @@ public class CajaService {
                 } else if (mov.getMedioPago() == MedioPago.TRANSFERENCIA) {
                     totalAbonosTransferencia = totalAbonosTransferencia.add(monto);
                     cantidadAbonosTransferencia++;
+                } else if (mov.getMedioPago() == MedioPago.TARJETA) {
+                    totalAbonosTarjeta = totalAbonosTarjeta.add(monto);
+                    cantidadAbonosTarjeta++;
+                } else {
+                    throw new BusinessValidationException(
+                            "Se detectó un abono con medio de pago inconsistente (id " + mov.getId() + ")"
+                    );
                 }
             } else if (mov.getOrigen() == OrigenMovimientoCaja.EGRESO_MANUAL
                     && mov.getTipoMovimiento() == TipoMovimientoCaja.EGRESO
@@ -416,6 +435,9 @@ public class CajaService {
         BigDecimal totalTransferencias = totalVentasTransferencia
                 .add(totalAbonosTransferencia)
                 .setScale(2, RoundingMode.UNNECESSARY);
+        BigDecimal totalTarjetas = totalVentasTarjeta
+                .add(totalAbonosTarjeta)
+                .setScale(2, RoundingMode.UNNECESSARY);
 
         return new ResumenFinancieroCajaResponse(
                 montoInicial,
@@ -423,15 +445,20 @@ public class CajaService {
                 cantidadVentasEfectivo,
                 totalVentasTransferencia,
                 cantidadVentasTransferencia,
+                totalVentasTarjeta,
+                cantidadVentasTarjeta,
                 totalAbonosEfectivo,
                 cantidadAbonosEfectivo,
                 totalAbonosTransferencia,
                 cantidadAbonosTransferencia,
+                totalAbonosTarjeta,
+                cantidadAbonosTarjeta,
                 totalEgresosEfectivo,
                 cantidadEgresosEfectivo,
                 totalIngresosEfectivo,
                 totalEfectivoEsperado,
                 totalTransferencias,
+                totalTarjetas,
                 movimientos.size()
         );
     }

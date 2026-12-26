@@ -1,17 +1,50 @@
-export type MedioPago = 'EFECTIVO' | 'TRANSFERENCIA';
+export type MedioPago = 'EFECTIVO' | 'TRANSFERENCIA' | 'TARJETA';
 export type TarifaAplicada = 'MINORISTA' | 'MAYORISTA';
+export type ModoTarifaVenta = 'AUTO' | 'MINORISTA';
 
 export interface ItemVentaPayload {
   varianteId: number;
   cantidad: number;
 }
 
+export interface CotizarVentaPayload {
+  items: ItemVentaPayload[];
+}
+
+export interface LineaCotizacionVenta {
+  varianteId: number;
+  productoId: number;
+  sku: string;
+  productoNombre: string;
+  categoriaNombre: string;
+  atributo: string;
+  cantidad: number;
+  cantidadMinimaMayorista: number | null;
+  cantidadTotalProducto: number;
+  tarifaAplicada: TarifaAplicada;
+  precioMinorista: number;
+  precioMayorista: number;
+  precioUnitario: number;
+  subtotal: number;
+  ahorroMayorista: number;
+}
+
+export interface CotizacionVentaResponse {
+  total: number;
+  totalMinorista: number;
+  ahorroMayoristaTotal: number;
+  contieneTarifaMayorista: boolean;
+  lineas: LineaCotizacionVenta[];
+}
+
 export interface CrearVentaPayload {
   items: ItemVentaPayload[];
-  montoRecibido: number;
-  medioPago: 'EFECTIVO';
-  tarifa: 'MINORISTA';
+  medioPago: MedioPago;
+  tarifa: ModoTarifaVenta;
+  montoRecibido?: number;
+  referenciaPago?: string;
   clienteId?: number | null;
+  totalEsperado?: number;
 }
 
 export interface DetalleVentaItem {
@@ -44,6 +77,7 @@ export interface VentaItem {
   medioPago: MedioPago;
   montoRecibido: number | null;
   vuelto: number | null;
+  referenciaPago: string | null;
   movimientoCajaId: number | null;
   detalles: DetalleVentaItem[];
 }

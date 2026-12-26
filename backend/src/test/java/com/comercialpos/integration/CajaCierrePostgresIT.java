@@ -111,7 +111,7 @@ class CajaCierrePostgresIT {
             Long varianteId = var.getId();
 
             // =================================================================
-            // TURNO 1: Fondo $50 + Venta $50 + Venta $25 = $125.00 -> CUADRADA
+            // TURNO 1: Fondo $50 + Efectivo ($50 + $25) = $125.00 + Transferencia $25 + Tarjeta $25 -> CUADRADA
             // =================================================================
             SesionCajaResponse turno1 = cajaService.abrirCaja(new AbrirCajaRequest(new BigDecimal("50.00")), authCajero);
 
@@ -125,16 +125,32 @@ class CajaCierrePostgresIT {
                     "caja-it-vta-0002",
                     authCajero
             );
+            ventaService.registrarVenta(
+                    new CrearVentaRequest(List.of(new ItemVentaRequest(varianteId, 1)), null, "TRANSFERENCIA", "MINORISTA", null, "TRF-CAJA-IT-001"),
+                    "caja-it-vta-0003",
+                    authCajero
+            );
+            ventaService.registrarVenta(
+                    new CrearVentaRequest(List.of(new ItemVentaRequest(varianteId, 1)), null, "TARJETA", "MINORISTA", null, "AUTH-CAJA-IT-001"),
+                    "caja-it-vta-0004",
+                    authCajero
+            );
 
-            // Resumen en vivo debe ser exactamente $125.00 (sin doble conteo de ventas)
+            // Resumen en vivo: efectivo esperado DEBE ser exactamente $125.00 (solo efectivo fisico),
+            // transferencias $25.00 y tarjetas $25.00 totalmente separados
             DetalleSesionCajaResponse resumen1 = cajaService.obtenerResumenCajaActual(authCajero);
             assertThat(resumen1.resumenFinanciero().montoInicial()).isEqualByComparingTo("50.00");
             assertThat(resumen1.resumenFinanciero().totalVentasEfectivo()).isEqualByComparingTo("75.00");
             assertThat(resumen1.resumenFinanciero().cantidadVentasEfectivo()).isEqualTo(2);
+            assertThat(resumen1.resumenFinanciero().totalVentasTransferencia()).isEqualByComparingTo("25.00");
+            assertThat(resumen1.resumenFinanciero().cantidadVentasTransferencia()).isEqualTo(1);
+            assertThat(resumen1.resumenFinanciero().totalVentasTarjeta()).isEqualByComparingTo("25.00");
+            assertThat(resumen1.resumenFinanciero().cantidadVentasTarjeta()).isEqualTo(1);
             assertThat(resumen1.resumenFinanciero().totalEfectivoEsperado()).isEqualByComparingTo("125.00");
-            assertThat(resumen1.resumenFinanciero().totalTransferencias()).isEqualByComparingTo("0.00");
+            assertThat(resumen1.resumenFinanciero().totalTransferencias()).isEqualByComparingTo("25.00");
+            assertThat(resumen1.resumenFinanciero().totalTarjetas()).isEqualByComparingTo("25.00");
 
-            // Cierre exacto USD (incluyendo billete $1 y moneda $1 juntos, respetando CHECK de PostgreSQL)
+            // Cierre exacto USD ($125.00) -> CUADRADA, congelando transferencias=$25.00 y tarjetas=$25.00
             DetalleSesionCajaResponse cierre1 = cajaService.cerrarCaja(
                     new CerrarCajaRequest(
                             List.of(
@@ -143,7 +159,7 @@ class CajaCierrePostgresIT {
                                     new DenominacionArqueoRequest(TipoMonedaArqueo.BILLETE, new BigDecimal("1.00"), 4),
                                     new DenominacionArqueoRequest(TipoMonedaArqueo.MONEDA, new BigDecimal("1.00"), 1)
                             ),
-                            "Turno 1 cuadrado"
+                            "Turno 1 cuadrado con tres medios de pago"
                     ),
                     authCajero
             );
@@ -151,6 +167,8 @@ class CajaCierrePostgresIT {
             assertThat(cierre1.sesion().totalEfectivoEsperado()).isEqualByComparingTo("125.00");
             assertThat(cierre1.sesion().totalContadoEfectivo()).isEqualByComparingTo("125.00");
             assertThat(cierre1.sesion().diferenciaEfectivo()).isEqualByComparingTo("0.00");
+            assertThat(cierre1.sesion().totalTransferencias()).isEqualByComparingTo("25.00");
+            assertThat(cierre1.sesion().totalTarjetas()).isEqualByComparingTo("25.00");
             assertThat(cierre1.resultadoCuadre()).isEqualTo(EstadoCuadreCaja.CUADRADA);
             assertThat(arqueoRepo.findBySesionCajaIdOrderByTipoMonedaAscValorDenominacionDesc(turno1.id())).hasSize(4);
 

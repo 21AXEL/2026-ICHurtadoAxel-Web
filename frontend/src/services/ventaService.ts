@@ -1,9 +1,22 @@
 import { apiRequest } from './apiClient';
 import type {
+  CotizacionVentaResponse,
+  CotizarVentaPayload,
   CrearVentaPayload,
   VentaItem,
   VentasSupervisionQueryParams,
 } from '../types/venta';
+
+export async function cotizarVenta(
+  payload: CotizarVentaPayload,
+  signal?: AbortSignal
+): Promise<CotizacionVentaResponse> {
+  return apiRequest<CotizacionVentaResponse>('/ventas/cotizar', {
+    method: 'POST',
+    body: payload,
+    signal,
+  });
+}
 
 export async function registrarVenta(
   payload: CrearVentaPayload,

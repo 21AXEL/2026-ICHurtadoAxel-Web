@@ -6,12 +6,23 @@ import type {
 } from '../types/cliente';
 
 export const CONSUMIDOR_FINAL_IDENTIFICACION = '9999999999999';
+export const CLIENTES_BUSQUEDA_LIMITE_MAX = 200;
 const IDENTIFICACION_PATTERN = /^[A-Z0-9-]{5,20}$/;
 const TELEFONO_PATTERN = /^[0-9+()\s-]{7,25}$/;
+
+export function normalizeIdentificacion(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+export function isIdentificacionFormatoValido(normalized: string): boolean {
+  return IDENTIFICACION_PATTERN.test(normalized);
+}
 
 export function formatClienteError(err: unknown): string {
   if (err instanceof ApiError) {
     switch (err.status) {
+      case 0:
+        return 'No se pudo conectar con el servidor para consultar o registrar el cliente. Verifica la conexión e intenta nuevamente.';
       case 400:
         return err.message || 'Verifica los datos ingresados del cliente.';
       case 401:
@@ -113,6 +124,30 @@ export async function obtenerClientePorId(
     method: 'GET',
     signal,
   });
+}
+
+export async function buscarClienteExactoPorIdentificacion(
+  rawIdentificacion: string,
+  signal?: AbortSignal
+): Promise<{ cliente: ClienteItem | null; limiteAlcanzado: boolean }> {
+  const normalized = normalizeIdentificacion(rawIdentificacion);
+  const resultados = await listarClientes(
+    {
+      q: normalized,
+      incluirConsumidorFinal: false,
+      limite: CLIENTES_BUSQUEDA_LIMITE_MAX,
+    },
+    signal
+  );
+  const exacto =
+    resultados.find(
+      (c) => !c.esConsumidorFinal && normalizeIdentificacion(c.identificacion) === normalized
+    ) ?? null;
+
+  return {
+    cliente: exacto,
+    limiteAlcanzado: exacto === null && resultados.length >= CLIENTES_BUSQUEDA_LIMITE_MAX,
+  };
 }
 
 export async function registrarCliente(

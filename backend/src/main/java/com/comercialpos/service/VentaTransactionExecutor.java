@@ -31,9 +31,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -80,13 +82,13 @@ public class VentaTransactionExecutor {
     public Optional<VentaResponse> buscarVentaIdempotente(
             AuthenticatedUser authenticatedUser,
             String idempotencyKey,
-            String requestHash
+            Set<String> acceptedRequestHashes
     ) {
         Usuario responsable = resolveUsuarioActivo(authenticatedUser);
 
         return ventaRepository
                 .findWithRelacionesByUsuarioIdAndIdempotencyKey(responsable.getId(), idempotencyKey)
-                .map(existing -> resolveExistingIdempotentVenta(existing, requestHash));
+                .map(existing -> resolveExistingIdempotentVenta(existing, acceptedRequestHashes));
     }
 
     @Transactional
@@ -94,11 +96,13 @@ public class VentaTransactionExecutor {
             AuthenticatedUser authenticatedUser,
             TreeMap<Long, Integer> cantidadesPorVariante,
             BigDecimal montoRecibido,
+            String referenciaPago,
             MedioPago medioPago,
-            TarifaAplicada tarifa,
             Long clienteId,
+            BigDecimal totalEsperado,
             String idempotencyKey,
-            String requestHash
+            String primaryRequestHash,
+            Set<String> acceptedRequestHashes
     ) {
         // 1. Verificar usuario activo desde Spring Security (nunca desde el cliente)
         Usuario responsable = resolveUsuarioActivo(authenticatedUser);
@@ -120,7 +124,7 @@ public class VentaTransactionExecutor {
         Optional<Venta> existenteBajoBloqueo = ventaRepository
                 .findWithRelacionesByUsuarioIdAndIdempotencyKey(responsable.getId(), idempotencyKey);
         if (existenteBajoBloqueo.isPresent()) {
-            VentaResponse recuperada = resolveExistingIdempotentVenta(existenteBajoBloqueo.get(), requestHash);
+            VentaResponse recuperada = resolveExistingIdempotentVenta(existenteBajoBloqueo.get(), acceptedRequestHashes);
             return new VentaRegistroResultado(recuperada, true);
         }
 
@@ -134,8 +138,9 @@ public class VentaTransactionExecutor {
         }
 
         // 4. Bloquear variantes en orden estricto ascendente de ID (evita interbloqueos y sobreventa)
-        List<LineaCalculada> lineas = new ArrayList<>(cantidadesPorVariante.size());
-        BigDecimal total = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
+        //    y acumular cantidades reales por producto_id para la evaluacion mayorista automatica.
+        List<VarianteBloqueada> bloqueadas = new ArrayList<>(cantidadesPorVariante.size());
+        Map<Long, Integer> cantidadPorProducto = new HashMap<>();
 
         for (Map.Entry<Long, Integer> entry : cantidadesPorVariante.entrySet()) {
             Long varianteId = entry.getKey();
@@ -176,35 +181,79 @@ public class VentaTransactionExecutor {
                 );
             }
 
-            // Precio minorista leido exclusivamente desde PostgreSQL (nunca desde el cliente)
-            BigDecimal precioUnitario = variante.getPrecioMinorista().setScale(2, RoundingMode.UNNECESSARY);
-            if (precioUnitario.compareTo(BigDecimal.ZERO) <= 0) {
+            bloqueadas.add(new VarianteBloqueada(variante, cantidad));
+            cantidadPorProducto.merge(variante.getProducto().getId(), cantidad, Math::addExact);
+        }
+
+        // 4.1 Evaluar tarifa automatica por producto (MINORISTA o MAYORISTA) usando precios vigentes en PostgreSQL
+        List<LineaCalculada> lineas = new ArrayList<>(bloqueadas.size());
+        BigDecimal total = BigDecimal.ZERO.setScale(2, RoundingMode.UNNECESSARY);
+
+        for (VarianteBloqueada item : bloqueadas) {
+            VarianteProducto variante = item.variante();
+            int cantidad = item.cantidad();
+            Integer minimoMayorista = variante.getProducto().getCantidadMinimaMayorista();
+            int cantidadProducto = cantidadPorProducto.get(variante.getProducto().getId());
+
+            TarifaAplicada tarifaLinea = VentaService.resolverTarifaProducto(minimoMayorista, cantidadProducto);
+
+            BigDecimal rawPrecio = (tarifaLinea == TarifaAplicada.MAYORISTA)
+                    ? variante.getPrecioMayorista()
+                    : variante.getPrecioMinorista();
+            if (rawPrecio == null || rawPrecio.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessValidationException(
-                        "La variante " + variante.getSku() + " no tiene un precio minorista válido"
+                        "La variante " + variante.getSku() + " no tiene un precio "
+                                + tarifaLinea.name().toLowerCase() + " válido"
                 );
             }
 
+            BigDecimal precioUnitario = rawPrecio.setScale(2, RoundingMode.UNNECESSARY);
             BigDecimal subtotal = precioUnitario
                     .multiply(BigDecimal.valueOf(cantidad))
                     .setScale(2, RoundingMode.HALF_UP);
             total = total.add(subtotal).setScale(2, RoundingMode.HALF_UP);
 
-            lineas.add(new LineaCalculada(variante, cantidad, precioUnitario, subtotal));
+            lineas.add(new LineaCalculada(variante, cantidad, tarifaLinea, precioUnitario, subtotal));
         }
 
         if (total.compareTo(BigDecimal.ZERO) <= 0 || total.compareTo(MONTO_MAXIMO) > 0) {
             throw new BusinessValidationException("El total calculado de la venta está fuera del rango permitido");
         }
 
-        // 5. Validar efectivo recibido y calcular vuelto en BigDecimal (2 decimales)
-        if (montoRecibido.compareTo(total) < 0) {
-            throw new BusinessValidationException(
-                    "El efectivo recibido ($" + montoRecibido.toPlainString()
-                            + ") es insuficiente para cubrir el total de la venta ($"
-                            + total.toPlainString() + ")"
+        // 4.2 Comprobar totalEsperado (si el cliente cotizo antes): evita cobrar un importe desactualizado
+        //     cuando el Gerente modifica precios o reglas mayoristas entre cotizacion y confirmacion.
+        if (totalEsperado != null && total.compareTo(totalEsperado) != 0) {
+            throw new BusinessConflictException(
+                    "Los precios o la tarifa mayorista se actualizaron antes de confirmar la venta "
+                            + "(total cotizado: $" + totalEsperado.toPlainString()
+                            + ", total vigente: $" + total.toPlainString()
+                            + "). Actualiza la cotización antes de registrar el cobro."
             );
         }
-        BigDecimal vuelto = montoRecibido.subtract(total).setScale(2, RoundingMode.UNNECESSARY);
+
+        // 5. Validar reglas de pago segun medio de pago (EFECTIVO vs TRANSFERENCIA/TARJETA)
+        BigDecimal montoRecibidoPersistido;
+        BigDecimal vueltoPersistido;
+        String referenciaPersistida;
+        if (medioPago == MedioPago.EFECTIVO) {
+            if (montoRecibido == null) {
+                throw new BusinessValidationException("El monto recibido en efectivo es obligatorio");
+            }
+            if (montoRecibido.compareTo(total) < 0) {
+                throw new BusinessValidationException(
+                        "El efectivo recibido ($" + montoRecibido.toPlainString()
+                                + ") es insuficiente para cubrir el total de la venta ($"
+                                + total.toPlainString() + ")"
+                );
+            }
+            montoRecibidoPersistido = montoRecibido;
+            vueltoPersistido = montoRecibido.subtract(total).setScale(2, RoundingMode.UNNECESSARY);
+            referenciaPersistida = null;
+        } else {
+            montoRecibidoPersistido = null;
+            vueltoPersistido = null;
+            referenciaPersistida = referenciaPago;
+        }
 
         // 6. Resolver cliente final de la venta (cliente seleccionado o Consumidor Final por defecto)
         Cliente cliente = (clienteSeleccionado != null) ? clienteSeleccionado : resolveConsumidorFinal();
@@ -217,7 +266,7 @@ public class VentaTransactionExecutor {
             varianteRepository.save(variante);
         }
 
-        // 8. Generar comprobante secuencial interno y persistir venta con idempotency_key + request_hash
+        // 8. Generar comprobante secuencial interno y persistir venta con idempotency_key + request_hash v3
         long seqComprobante = ventaRepository.nextComprobanteSequence();
         String numeroComprobante = String.format("VTA-%06d", seqComprobante);
 
@@ -228,21 +277,21 @@ public class VentaTransactionExecutor {
                 cliente,
                 total,
                 medioPago,
-                montoRecibido,
-                vuelto,
-                null,
+                montoRecibidoPersistido,
+                vueltoPersistido,
+                referenciaPersistida,
                 idempotencyKey,
-                requestHash
+                primaryRequestHash
         );
         Venta ventaGuardada = ventaRepository.saveAndFlush(venta);
 
-        // 9. Persistir detalles historicos con tarifa y precio congelados
+        // 9. Persistir detalles historicos con tarifa real (MINORISTA o MAYORISTA) y precio congelados
         List<DetalleVenta> detalles = lineas.stream()
                 .map(linea -> new DetalleVenta(
                         ventaGuardada,
                         linea.variante(),
                         linea.cantidad(),
-                        tarifa,
+                        linea.tarifaAplicada(),
                         linea.precioUnitario(),
                         linea.subtotal()
                 ))
@@ -268,8 +317,10 @@ public class VentaTransactionExecutor {
         return new VentaRegistroResultado(response, false);
     }
 
-    private VentaResponse resolveExistingIdempotentVenta(Venta existing, String incomingRequestHash) {
-        if (existing.getRequestHash() == null || !existing.getRequestHash().equals(incomingRequestHash)) {
+    private VentaResponse resolveExistingIdempotentVenta(Venta existing, Set<String> acceptedRequestHashes) {
+        if (existing.getRequestHash() == null
+                || acceptedRequestHashes == null
+                || !acceptedRequestHashes.contains(existing.getRequestHash())) {
             throw new BusinessConflictException(
                     "La clave de idempotencia ya fue utilizada para registrar una venta con datos diferentes."
             );
@@ -308,9 +359,16 @@ public class VentaTransactionExecutor {
                 });
     }
 
+    private record VarianteBloqueada(
+            VarianteProducto variante,
+            int cantidad
+    ) {
+    }
+
     private record LineaCalculada(
             VarianteProducto variante,
             int cantidad,
+            TarifaAplicada tarifaAplicada,
             BigDecimal precioUnitario,
             BigDecimal subtotal
     ) {

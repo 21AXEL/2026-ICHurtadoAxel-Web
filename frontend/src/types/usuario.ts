@@ -9,6 +9,18 @@ export interface CreateUsuarioPayload {
   rol: RolEmpleado;
 }
 
+export interface ActualizarUsuarioPayload {
+  nombreCompleto: string;
+}
+
+export interface CambiarEstadoUsuarioPayload {
+  activo: boolean;
+}
+
+export interface RestablecerPasswordPayload {
+  nuevaPassword: string;
+}
+
 export interface UsuarioItem {
   id: number;
   username: string;
@@ -17,4 +29,3 @@ export interface UsuarioItem {
   activo: boolean;
   creadoEn: string;
 }
-

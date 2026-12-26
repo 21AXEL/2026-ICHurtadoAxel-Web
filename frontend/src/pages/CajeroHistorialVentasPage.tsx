@@ -6,6 +6,7 @@ import { ApiError } from '../services/apiClient';
 import { CONSUMIDOR_FINAL_IDENTIFICACION } from '../services/clienteService';
 import { obtenerVentaPorId } from '../services/ventaService';
 import type { VentaItem } from '../types/venta';
+import { getPaymentMethodLabel, getPaymentMethodPillClass } from '../utils/paymentMethods';
 import { formatUsd } from '../utils/productPresentation';
 
 type HistorialScope = 'mias' | 'mi-caja-actual';
@@ -215,8 +216,9 @@ export function CajeroHistorialVentasPage() {
                   <th>Cliente</th>
                   <th>Caja</th>
                   <th>Artículos y cantidades</th>
+                  <th>Medio de pago</th>
                   <th>Total</th>
-                  <th>Recibido / Vuelto</th>
+                  <th>Cobro / Referencia</th>
                   <th>Detalle</th>
                 </tr>
               </thead>
@@ -248,11 +250,31 @@ export function CajeroHistorialVentasPage() {
                         .join(', ')}
                     </td>
                     <td>
+                      <span className={getPaymentMethodPillClass(v.medioPago)}>
+                        {getPaymentMethodLabel(v.medioPago)}
+                      </span>
+                    </td>
+                    <td>
                       <strong>{formatUsd(v.total)}</strong>
+                      {v.detalles.some((d) => d.tarifaAplicada === 'MAYORISTA') && (
+                        <div className="cell-subtext">
+                          <span className="pill pill-info">Incluye mayorista</span>
+                        </div>
+                      )}
                     </td>
                     <td className="nowrap-cell">
-                      {v.montoRecibido !== null ? formatUsd(v.montoRecibido) : '—'} /{' '}
-                      {v.vuelto !== null ? formatUsd(v.vuelto) : '—'}
+                      {v.medioPago === 'EFECTIVO' ? (
+                        <>
+                          {v.montoRecibido !== null ? formatUsd(v.montoRecibido) : '—'} /{' '}
+                          {v.vuelto !== null ? formatUsd(v.vuelto) : '—'}
+                        </>
+                      ) : v.referenciaPago ? (
+                        <code className="ref-code-cell" title={v.referenciaPago}>
+                          {v.referenciaPago}
+                        </code>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td>
                       <button

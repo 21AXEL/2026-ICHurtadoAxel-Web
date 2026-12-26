@@ -380,4 +380,88 @@ class CatalogoManagementTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("No se pudieron leer los datos enviados")));
     }
+
+    @Test
+    void administradorConfiguraCantidadMinimaMayoristaYRechazaPrecioMayoristaSuperiorAlMinorista() throws Exception {
+        when(categoriaRepository.findById(1L)).thenReturn(Optional.of(categoriaCalzado));
+        when(productoRepository.save(any(Producto.class))).thenAnswer(inv -> {
+            Producto p = inv.getArgument(0);
+            if (p.getId() == null) {
+                p.setId(40L);
+            }
+            if (p.getCreadoEn() == null) {
+                p.setCreadoEn(OffsetDateTime.now());
+            }
+            return p;
+        });
+
+        // 1. Crear producto con minimo mayorista = 3 -> 201
+        mockMvc.perform(withCsrf(withTab(post("/api/productos"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoriaId\":1,\"nombre\":\"Zapato escolar\",\"cantidadMinimaMayorista\":3}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.cantidadMinimaMayorista").value(3));
+
+        // 2. Actualizar producto cambiando a minimo = 6 y luego a NULL (solo minorista) -> 200
+        Producto zapatoEscolar = new Producto(categoriaCalzado, "Zapato escolar", null, true, 3);
+        zapatoEscolar.setId(40L);
+        when(productoRepository.findWithCategoriaById(40L)).thenReturn(Optional.of(zapatoEscolar));
+        when(varianteRepository.findByProductoIdOrderByIdAsc(40L)).thenReturn(List.of());
+
+        mockMvc.perform(withCsrf(withTab(put("/api/productos/40"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoriaId\":1,\"nombre\":\"Zapato escolar\",\"cantidadMinimaMayorista\":6}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cantidadMinimaMayorista").value(6));
+
+        mockMvc.perform(withCsrf(withTab(put("/api/productos/40"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoriaId\":1,\"nombre\":\"Zapato escolar\",\"cantidadMinimaMayorista\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cantidadMinimaMayorista").doesNotExist());
+
+        // 3. Rechazar cantidadMinimaMayorista invalida (1, 0, -2) -> 400
+        for (int badMin : List.of(1, 0, -2)) {
+            mockMvc.perform(withCsrf(withTab(post("/api/productos"), TAB_ADMIN, adminCookie))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"categoriaId\":1,\"nombre\":\"Producto invalido\",\"cantidadMinimaMayorista\":" + badMin + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+
+        // 4. Rechazar precioMayorista > precioMinorista al crear y editar variante -> 400
+        zapatoEscolar.setCantidadMinimaMayorista(3);
+        when(varianteRepository.existsBySkuIgnoreCase(any())).thenReturn(false);
+        when(varianteRepository.save(any(VarianteProducto.class))).thenAnswer(inv -> {
+            VarianteProducto v = inv.getArgument(0);
+            if (v.getId() == null) v.setId(201L);
+            return v;
+        });
+
+        mockMvc.perform(withCsrf(withTab(post("/api/productos/40/variantes"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sku\":\"ZAP-ESC-35\",\"atributo\":\"Talla 35\",\"precioMinorista\":20.00,\"precioMayorista\":22.00}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("no puede ser superior al precio minorista")));
+
+        // Permitir precioMayorista == precioMinorista y exponer productoCantidadMinimaMayorista -> 201
+        mockMvc.perform(withCsrf(withTab(post("/api/productos/40/variantes"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sku\":\"ZAP-ESC-35\",\"atributo\":\"Talla 35\",\"precioMinorista\":20.00,\"precioMayorista\":20.00}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.productoCantidadMinimaMayorista").value(3));
+
+        VarianteProducto varExistente = new VarianteProducto(
+                zapatoEscolar, "ZAP-ESC-35", "Talla 35",
+                new BigDecimal("20.00"), new BigDecimal("18.00"), true
+        );
+        varExistente.setId(201L);
+        when(varianteRepository.findWithProductoById(201L)).thenReturn(Optional.of(varExistente));
+        when(varianteRepository.existsBySkuIgnoreCaseAndIdNot("ZAP-ESC-35", 201L)).thenReturn(false);
+
+        mockMvc.perform(withCsrf(withTab(put("/api/variantes/201"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sku\":\"ZAP-ESC-35\",\"atributo\":\"Talla 35\",\"precioMinorista\":19.00,\"precioMayorista\":21.00}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("no puede ser superior al precio minorista")));
+    }
 }

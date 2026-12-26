@@ -31,6 +31,7 @@ export interface SesionCajaItem {
   diferenciaEfectivo: number | null;
   resultadoCuadre: EstadoCuadreCaja | null;
   totalTransferencias: number | null;
+  totalTarjetas: number | null;
   observacionCierre: string | null;
 }
 
@@ -53,15 +54,20 @@ export interface ResumenFinancieroCaja {
   cantidadVentasEfectivo: number;
   totalVentasTransferencia: number;
   cantidadVentasTransferencia: number;
+  totalVentasTarjeta: number;
+  cantidadVentasTarjeta: number;
   totalAbonosEfectivo: number;
   cantidadAbonosEfectivo: number;
   totalAbonosTransferencia: number;
   cantidadAbonosTransferencia: number;
+  totalAbonosTarjeta: number;
+  cantidadAbonosTarjeta: number;
   totalEgresosEfectivo: number;
   cantidadEgresosEfectivo: number;
   totalIngresosEfectivo: number;
   totalEfectivoEsperado: number;
   totalTransferencias: number;
+  totalTarjetas: number;
   cantidadMovimientos: number;
 }
 

@@ -25,6 +25,7 @@ public record VentaResponse(
         MedioPago medioPago,
         BigDecimal montoRecibido,
         BigDecimal vuelto,
+        String referenciaPago,
         Long movimientoCajaId,
         List<DetalleVentaResponse> detalles
 ) {
@@ -50,6 +51,7 @@ public record VentaResponse(
                 venta.getMedioPago(),
                 venta.getMontoRecibido(),
                 venta.getVuelto(),
+                venta.getReferenciaPago(),
                 movimientoCajaId,
                 detalles.stream().map(DetalleVentaResponse::fromEntity).toList()
         );

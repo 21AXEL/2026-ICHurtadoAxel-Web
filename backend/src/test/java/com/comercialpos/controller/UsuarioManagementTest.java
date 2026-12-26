@@ -1,8 +1,10 @@
 package com.comercialpos.controller;
 
+import com.comercialpos.domain.entity.EstadoSesionCaja;
 import com.comercialpos.domain.entity.RolUsuario;
 import com.comercialpos.domain.entity.Usuario;
 import com.comercialpos.exception.GlobalExceptionHandler;
+import com.comercialpos.repository.SesionCajaRepository;
 import com.comercialpos.repository.UsuarioRepository;
 import com.comercialpos.security.AuthCookieService;
 import com.comercialpos.security.CsrfCookieFilter;
@@ -41,7 +43,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -89,6 +93,9 @@ class UsuarioManagementTest {
     @MockitoBean
     private UsuarioRepository usuarioRepository;
 
+    @MockitoBean
+    private SesionCajaRepository sesionCajaRepository;
+
     private Usuario adminActivo;
     private Usuario cajeroActivo;
     private Usuario encargadoActivo;
@@ -117,6 +124,14 @@ class UsuarioManagementTest {
         when(usuarioRepository.findByUsername("admin")).thenReturn(Optional.of(adminActivo));
         when(usuarioRepository.findByUsername("cajero1")).thenReturn(Optional.of(cajeroActivo));
         when(usuarioRepository.findByUsername("inv1")).thenReturn(Optional.of(encargadoActivo));
+
+        when(usuarioRepository.findById(1L)).thenReturn(Optional.of(adminActivo));
+        when(usuarioRepository.findById(2L)).thenReturn(Optional.of(cajeroActivo));
+        when(usuarioRepository.findById(3L)).thenReturn(Optional.of(encargadoActivo));
+
+        when(usuarioRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(adminActivo));
+        when(usuarioRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(cajeroActivo));
+        when(usuarioRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(encargadoActivo));
     }
 
     private MockHttpServletRequestBuilder withTab(MockHttpServletRequestBuilder builder, String tabId, Cookie authCookie) {
@@ -326,5 +341,241 @@ class UsuarioManagementTest {
                 .andExpect(jsonPath("$.id").value(25))
                 .andExpect(jsonPath("$.username").value("luis.inventario"))
                 .andExpect(jsonPath("$.rol").value("ENCARGADO_INVENTARIO"));
+    }
+
+    @Test
+    void editarEmpleadoActualizaNombreConservaUsernameYRolYIgnoraEscaladaDePrivilegios() throws Exception {
+        when(usuarioRepository.saveAndFlush(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(usuarioRepository.findById(999L)).thenReturn(Optional.empty());
+
+        // 1. Consulta individual por ID -> 200 OK sin exponer hash
+        MvcResult getResult = mockMvc.perform(withTab(get("/api/usuarios/2"), TAB_ADMIN, adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(2))
+                .andExpect(jsonPath("$.username").value("cajero1"))
+                .andExpect(jsonPath("$.rol").value("CAJERO"))
+                .andExpect(jsonPath("$.activo").value(true))
+                .andReturn();
+        assertThat(getResult.getResponse().getContentAsString()).doesNotContain("$2a$");
+
+        // 2. Edicion valida + intento de inyectar campos privilegiados (rol, username, activo)
+        mockMvc.perform(withCsrf(withTab(put("/api/usuarios/2"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombreCompleto": "  Esmeralda   Cajera  Actualizada ",
+                                  "rol": "ADMINISTRADOR",
+                                  "username": "hack_admin",
+                                  "activo": false
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(2))
+                .andExpect(jsonPath("$.username").value("cajero1"))
+                .andExpect(jsonPath("$.nombreCompleto").value("Esmeralda Cajera Actualizada"))
+                .andExpect(jsonPath("$.rol").value("CAJERO"))
+                .andExpect(jsonPath("$.activo").value(true))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+
+        assertThat(cajeroActivo.getUsername()).isEqualTo("cajero1");
+        assertThat(cajeroActivo.getRol()).isEqualTo(RolUsuario.CAJERO);
+        assertThat(cajeroActivo.isActivo()).isTrue();
+
+        // 3. Usuario inexistente -> 404 y ID invalido -> 400
+        mockMvc.perform(withCsrf(withTab(put("/api/usuarios/999"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombreCompleto\": \"Nombre Valido\"}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(withTab(get("/api/usuarios/0"), TAB_ADMIN, adminCookie))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void desactivarYReactivarEmpleadoBloqueaLoginYSesionActivaYProtegeCajaAbierta() throws Exception {
+        when(usuarioRepository.saveAndFlush(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 1. Si el cajero tiene caja ABIERTA -> 409 Conflict y sigue activo
+        when(sesionCajaRepository.existsByUsuarioIdAndEstado(2L, EstadoSesionCaja.ABIERTA)).thenReturn(true);
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/2/estado"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activo\": false}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("caja ABIERTA")));
+        assertThat(cajeroActivo.isActivo()).isTrue();
+
+        // 2. Sin caja abierta -> desactivacion exitosa
+        when(sesionCajaRepository.existsByUsuarioIdAndEstado(2L, EstadoSesionCaja.ABIERTA)).thenReturn(false);
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/2/estado"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activo\": false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(2))
+                .andExpect(jsonPath("$.activo").value(false));
+        assertThat(cajeroActivo.isActivo()).isFalse();
+
+        // 3. Sesion ya abierta con JWT vigente es rechazada de inmediato -> 401
+        mockMvc.perform(withTab(get("/api/auth/me"), TAB_CAJERO, cajeroCookie))
+                .andExpect(status().isUnauthorized());
+
+        // 4. Intento de login de cuenta inactiva -> 401
+        mockMvc.perform(withCsrf(post("/api/auth/login"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\": \"cajero1\", \"password\": \"ClaveCajero123!\"}"))
+                .andExpect(status().isUnauthorized());
+
+        // 5. Reactivacion exitosa -> login y /api/auth/me vuelven a funcionar
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/2/estado"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activo\": true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activo").value(true));
+
+        mockMvc.perform(withTab(get("/api/auth/me"), TAB_CAJERO, cajeroCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("cajero1"));
+    }
+
+    @Test
+    void protegeAdministradorPrincipalYRestablecePasswordConBCryptYLimite72BytesUtf8() throws Exception {
+        String hashOriginalAdmin = adminActivo.getPasswordHash();
+        String hashOriginalInv = encargadoActivo.getPasswordHash();
+        when(usuarioRepository.saveAndFlush(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 1. Proteccion del administrador principal en edicion, estado y password -> 409
+        mockMvc.perform(withCsrf(withTab(put("/api/usuarios/1"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombreCompleto\": \"Otro Nombre\"}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/1/estado"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activo\": false}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/1/password"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nuevaPassword\": \"NuevaClaveAdmin99!\"}"))
+                .andExpect(status().isConflict());
+
+        assertThat(adminActivo.isActivo()).isTrue();
+        assertThat(adminActivo.getPasswordHash()).isEqualTo(hashOriginalAdmin);
+
+        // 2. Validaciones de password: corta (<8) y >72 bytes UTF-8 (37x 'ñ' = 74 bytes UTF-8) -> 400
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/3/password"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nuevaPassword\": \"1234567\"}"))
+                .andExpect(status().isBadRequest());
+
+        String passwordOver72Utf8Bytes = "ñ".repeat(37); // 37 chars, pero 74 bytes UTF-8
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/3/password"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nuevaPassword\": \"" + passwordOver72Utf8Bytes + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("72 bytes UTF-8")));
+
+        assertThat(encargadoActivo.getPasswordHash()).isEqualTo(hashOriginalInv);
+
+        // 3. Restablecimiento valido aplica BCrypt y no expone clave ni hash en respuesta
+        MvcResult resetResult = mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/3/password"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nuevaPassword\": \"TemporalInv2026!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(3))
+                .andExpect(jsonPath("$.username").value("inv1"))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andReturn();
+
+        String body = resetResult.getResponse().getContentAsString();
+        assertThat(body).doesNotContain("TemporalInv2026!");
+        assertThat(body).doesNotContain("$2a$");
+        assertThat(encargadoActivo.getPasswordHash()).isNotEqualTo(hashOriginalInv);
+        assertThat(passwordEncoder.matches("TemporalInv2026!", encargadoActivo.getPasswordHash())).isTrue();
+
+        // 4. Clave anterior falla login (401) y nueva clave temporal autentica correctamente (200)
+        mockMvc.perform(withCsrf(post("/api/auth/login"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\": \"inv1\", \"password\": \"ClaveInv123!\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(withCsrf(post("/api/auth/login"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_INV)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\": \"inv1\", \"password\": \"TemporalInv2026!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.usuario.username").value("inv1"));
+    }
+
+    @Test
+    void aplicaPermisos401Y403CsrfYOriginEnEndpointsDeAdministracionDeEmpleados() throws Exception {
+        // 1. Sin autenticacion -> 401
+        mockMvc.perform(get("/api/usuarios/2").header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(withCsrf(put("/api/usuarios/2"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombreCompleto\": \"Sin Auth\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(withCsrf(patch("/api/usuarios/2/estado"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activo\": false}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(withCsrf(patch("/api/usuarios/2/password"))
+                        .header(AuthCookieService.TAB_ID_HEADER, TAB_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nuevaPassword\": \"ClaveValida123!\"}"))
+                .andExpect(status().isUnauthorized());
+
+        // 2. CAJERO e INVENTARIO bloqueados -> 403
+        for (Object[] roleTab : new Object[][]{{TAB_CAJERO, cajeroCookie}, {TAB_INV, encargadoCookie}}) {
+            String tab = (String) roleTab[0];
+            Cookie cookie = (Cookie) roleTab[1];
+
+            mockMvc.perform(withTab(get("/api/usuarios/2"), tab, cookie))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(withCsrf(withTab(put("/api/usuarios/2"), tab, cookie))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nombreCompleto\": \"No Permitido\"}"))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/2/estado"), tab, cookie))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"activo\": false}"))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/2/password"), tab, cookie))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nuevaPassword\": \"ClaveValida123!\"}"))
+                    .andExpect(status().isForbidden());
+        }
+
+        // 3. Sin token CSRF -> 403
+        mockMvc.perform(withTab(put("/api/usuarios/2"), TAB_ADMIN, adminCookie)
+                        .header(HttpHeaders.HOST, "127.0.0.1:3000")
+                        .header(HttpHeaders.ORIGIN, "http://127.0.0.1:3000")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombreCompleto\": \"Sin CSRF\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Token CSRF faltante o inválido"));
+
+        mockMvc.perform(withTab(patch("/api/usuarios/2/estado"), TAB_ADMIN, adminCookie)
+                        .header(HttpHeaders.HOST, "127.0.0.1:3000")
+                        .header(HttpHeaders.ORIGIN, "http://127.0.0.1:3000")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activo\": false}"))
+                .andExpect(status().isForbidden());
+
+        // 4. Origin cruzado -> 403
+        mockMvc.perform(withCsrf(withTab(patch("/api/usuarios/2/password"), TAB_ADMIN, adminCookie))
+                        .header(HttpHeaders.HOST, "127.0.0.1:3000")
+                        .header(HttpHeaders.ORIGIN, "https://atacante.example")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nuevaPassword\": \"ClaveValida123!\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Origen de solicitud no permitido"));
+
+        verify(usuarioRepository, never()).saveAndFlush(any());
     }
 }

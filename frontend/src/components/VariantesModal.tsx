@@ -270,6 +270,10 @@ export function VariantesModal({
       setFormError('El precio mayorista debe ser un monto mayor a 0.');
       return;
     }
+    if (Number(mayorista.toFixed(2)) > Number(minorista.toFixed(2))) {
+      setFormError('El precio mayorista no puede ser superior al precio minorista.');
+      return;
+    }
 
     const atributo = varAtributo.trim();
     if (atributo.length > 120) {
@@ -333,6 +337,13 @@ export function VariantesModal({
             <div className="modal-meta-row">
               <span className="pill pill-muted">{producto.categoriaNombre}</span>
               <span className={modalHeaderBadge.className}>{modalHeaderBadge.text}</span>
+              {producto.cantidadMinimaMayorista !== null ? (
+                <span className="pill pill-info">
+                  Mayorista desde {producto.cantidadMinimaMayorista} u.
+                </span>
+              ) : (
+                <span className="pill pill-muted">Solo minorista</span>
+              )}
             </div>
             <h2 id="modal-variantes-titulo">{producto.nombre}</h2>
             <p className="modal-subtitle">{modalHeaderSubtitle}</p>

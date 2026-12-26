@@ -1,5 +1,7 @@
 package com.comercialpos.controller;
 
+import com.comercialpos.dto.venta.CotizacionVentaResponse;
+import com.comercialpos.dto.venta.CotizarVentaRequest;
 import com.comercialpos.dto.venta.CrearVentaRequest;
 import com.comercialpos.dto.venta.VentaRegistroResultado;
 import com.comercialpos.dto.venta.VentaResponse;
@@ -32,6 +34,15 @@ public class VentaController {
 
     public VentaController(VentaService ventaService) {
         this.ventaService = ventaService;
+    }
+
+    @PostMapping("/cotizar")
+    @PreAuthorize("hasAnyRole('CAJERO', 'ADMINISTRADOR')")
+    public ResponseEntity<CotizacionVentaResponse> cotizarVenta(
+            @Valid @RequestBody CotizarVentaRequest request,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser
+    ) {
+        return ResponseEntity.ok(ventaService.cotizarVenta(request, authenticatedUser));
     }
 
     @PostMapping

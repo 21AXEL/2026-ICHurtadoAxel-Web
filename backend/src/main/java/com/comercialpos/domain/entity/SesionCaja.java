@@ -52,6 +52,9 @@ public class SesionCaja {
     @Column(name = "total_transferencias", precision = 12, scale = 2)
     private BigDecimal totalTransferencias;
 
+    @Column(name = "total_tarjetas", precision = 12, scale = 2)
+    private BigDecimal totalTarjetas;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "estado", nullable = false, length = 15)
     private EstadoSesionCaja estado = EstadoSesionCaja.ABIERTA;
@@ -149,6 +152,14 @@ public class SesionCaja {
 
     public void setTotalTransferencias(BigDecimal totalTransferencias) {
         this.totalTransferencias = totalTransferencias;
+    }
+
+    public BigDecimal getTotalTarjetas() {
+        return totalTarjetas;
+    }
+
+    public void setTotalTarjetas(BigDecimal totalTarjetas) {
+        this.totalTarjetas = totalTarjetas;
     }
 
     public EstadoSesionCaja getEstado() {

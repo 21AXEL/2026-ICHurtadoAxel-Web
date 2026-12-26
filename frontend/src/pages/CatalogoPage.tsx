@@ -13,6 +13,7 @@ import {
   listarCategorias,
 } from '../services/catalogoService';
 import type { CategoriaItem, ProductoItem } from '../types/catalogo';
+import { parseCantidadMinimaMayorista } from '../utils/checkoutFlow';
 import {
   classifyProduct,
   formatPriceRange,
@@ -99,6 +100,7 @@ export function CatalogoPage() {
   const [prodCategoriaId, setProdCategoriaId] = useState<string>('');
   const [prodNombre, setProdNombre] = useState('');
   const [prodDescripcion, setProdDescripcion] = useState('');
+  const [prodMinimoMayorista, setProdMinimoMayorista] = useState('');
   const [prodActivo, setProdActivo] = useState(true);
 
   const [firstSku, setFirstSku] = useState('');
@@ -262,6 +264,7 @@ export function CatalogoPage() {
     setProdCategoriaId('');
     setProdNombre('');
     setProdDescripcion('');
+    setProdMinimoMayorista('');
     setProdActivo(true);
     setFirstSku('');
     setFirstAtributo('');
@@ -279,6 +282,9 @@ export function CatalogoPage() {
     setProdCategoriaId(String(prod.categoriaId));
     setProdNombre(prod.nombre);
     setProdDescripcion(prod.descripcion ?? '');
+    setProdMinimoMayorista(
+      prod.cantidadMinimaMayorista !== null ? String(prod.cantidadMinimaMayorista) : ''
+    );
     setProdActivo(prod.activo);
 
     if (kind === 'simple' && prod.variantes[0]) {
@@ -321,6 +327,10 @@ export function CatalogoPage() {
       setProdError('El precio mayorista debe ser un monto mayor a 0.');
       return null;
     }
+    if (Number(mayorista.toFixed(2)) > Number(minorista.toFixed(2))) {
+      setProdError('El precio mayorista no puede ser superior al precio minorista.');
+      return null;
+    }
 
     const atributo = firstAtributo.trim();
     if (atributo.length > 120) {
@@ -357,6 +367,12 @@ export function CatalogoPage() {
         return;
       }
 
+      const parsedMinimo = parseCantidadMinimaMayorista(prodMinimoMayorista);
+      if (parsedMinimo.error) {
+        setProdError(parsedMinimo.error);
+        return;
+      }
+
       const isEditingSimple = editingKind === 'simple' && editingSoleVariant !== null;
       let simpleVariantPayload: {
         sku: string;
@@ -384,6 +400,10 @@ export function CatalogoPage() {
           setProdError('El precio mayorista debe ser un monto mayor a 0.');
           return;
         }
+        if (Number(mayorista.toFixed(2)) > Number(minorista.toFixed(2))) {
+          setProdError('El precio mayorista no puede ser superior al precio minorista.');
+          return;
+        }
         simpleVariantPayload = {
           sku,
           atributo: editingSoleVariant.atributo,
@@ -401,6 +421,7 @@ export function CatalogoPage() {
           nombre,
           descripcion: prodDescripcion.trim() ? prodDescripcion.trim() : null,
           activo: prodActivo,
+          cantidadMinimaMayorista: parsedMinimo.value,
         });
       } catch (err) {
         if (handleUnauthorized(err)) return;
@@ -479,6 +500,12 @@ export function CatalogoPage() {
       return;
     }
 
+    const parsedMinimo = parseCantidadMinimaMayorista(prodMinimoMayorista);
+    if (parsedMinimo.error) {
+      setProdError(parsedMinimo.error);
+      return;
+    }
+
     const variantData = validateFirstVariantFields();
     if (!variantData) return;
 
@@ -490,6 +517,7 @@ export function CatalogoPage() {
         nombre,
         descripcion: prodDescripcion.trim() ? prodDescripcion.trim() : null,
         activo: true,
+        cantidadMinimaMayorista: parsedMinimo.value,
       });
     } catch (err) {
       if (handleUnauthorized(err)) return;
@@ -823,6 +851,27 @@ export function CatalogoPage() {
                   disabled={isSavingProd || pendingVariantProduct !== null}
                   maxLength={2000}
                 />
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="prod-minimo-mayorista">
+                  Cantidad mínima para precio mayorista (opcional)
+                </label>
+                <input
+                  id="prod-minimo-mayorista"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Vacío = solo minorista (ej. 3, 6, 12)"
+                  value={prodMinimoMayorista}
+                  onChange={(e) => setProdMinimoMayorista(e.target.value)}
+                  disabled={isSavingProd || pendingVariantProduct !== null}
+                  maxLength={6}
+                  autoComplete="off"
+                />
+                <span className="field-hint">
+                  Se suman todas las tallas, colores o variantes del mismo producto. Déjalo vacío
+                  para aplicar solo precio minorista (mínimo permitido: 2).
+                </span>
               </div>
 
               {editingProductoId !== null ? (
@@ -1164,6 +1213,15 @@ export function CatalogoPage() {
                             {prod.descripcion && (
                               <div className="cell-subtext">{prod.descripcion}</div>
                             )}
+                            <div style={{ marginTop: '0.25rem' }}>
+                              {prod.cantidadMinimaMayorista !== null ? (
+                                <span className="pill pill-info">
+                                  Mayorista desde {prod.cantidadMinimaMayorista} u.
+                                </span>
+                              ) : (
+                                <span className="pill pill-muted">Solo minorista</span>
+                              )}
+                            </div>
                           </td>
                           <td>
                             <span className="pill pill-muted">{prod.categoriaNombre}</span>

@@ -1,5 +1,6 @@
 import { CONSUMIDOR_FINAL_IDENTIFICACION } from '../services/clienteService';
 import type { VentaItem } from '../types/venta';
+import { getPaymentMethodLabel, getPaymentMethodPillClass } from '../utils/paymentMethods';
 import { formatUsd, isAtributoEstandar } from '../utils/productPresentation';
 
 interface VentaDetalleCardProps {
@@ -94,8 +95,24 @@ export function VentaDetalleCard({
         </div>
         <div className="caja-detail-item">
           <dt>Medio de pago</dt>
-          <dd>{venta.medioPago}</dd>
+          <dd>
+            <span className={getPaymentMethodPillClass(venta.medioPago)}>
+              {getPaymentMethodLabel(venta.medioPago)}
+            </span>
+          </dd>
         </div>
+        {venta.referenciaPago && (
+          <div className="caja-detail-item">
+            <dt>
+              {venta.medioPago === 'TRANSFERENCIA'
+                ? 'N.º de comprobante / referencia bancaria'
+                : 'Referencia / autorización del datáfono'}
+            </dt>
+            <dd>
+              <code>{venta.referenciaPago}</code>
+            </dd>
+          </div>
+        )}
       </dl>
 
       <div className="table-responsive">
@@ -124,7 +141,13 @@ export function VentaDetalleCard({
                   <code>{d.sku}</code>
                 </td>
                 <td>
-                  <span className="pill pill-muted">{d.tarifaAplicada}</span>
+                  <span
+                    className={`pill ${
+                      d.tarifaAplicada === 'MAYORISTA' ? 'pill-info' : 'pill-muted'
+                    }`}
+                  >
+                    {d.tarifaAplicada}
+                  </span>
                 </td>
                 <td>
                   <strong>{d.cantidad}</strong>
@@ -141,19 +164,37 @@ export function VentaDetalleCard({
 
       <div className="venta-totals-summary">
         <div className="venta-total-box">
-          <small>Total venta (ingreso real en caja)</small>
+          <small>
+            {venta.medioPago === 'EFECTIVO'
+              ? 'Total venta (efectivo en caja)'
+              : venta.medioPago === 'TRANSFERENCIA'
+                ? 'Total venta (transferencia · fuera de gaveta)'
+                : 'Total venta (tarjeta · fuera de gaveta)'}
+          </small>
           <strong className="caja-amount-highlight">{formatUsd(venta.total)}</strong>
         </div>
-        {venta.montoRecibido !== null && (
+        {venta.medioPago === 'EFECTIVO' && venta.montoRecibido !== null && (
           <div className="venta-total-box">
             <small>Efectivo recibido</small>
             <strong>{formatUsd(venta.montoRecibido)}</strong>
           </div>
         )}
-        {venta.vuelto !== null && (
+        {venta.medioPago === 'EFECTIVO' && venta.vuelto !== null && (
           <div className="venta-total-box">
             <small>Vuelto entregado</small>
             <strong>{formatUsd(venta.vuelto)}</strong>
+          </div>
+        )}
+        {venta.medioPago !== 'EFECTIVO' && venta.referenciaPago && (
+          <div className="venta-total-box">
+            <small>
+              {venta.medioPago === 'TRANSFERENCIA'
+                ? 'N.º comprobante / ref. bancaria'
+                : 'Referencia registrada'}
+            </small>
+            <strong>
+              <code>{venta.referenciaPago}</code>
+            </strong>
           </div>
         )}
       </div>

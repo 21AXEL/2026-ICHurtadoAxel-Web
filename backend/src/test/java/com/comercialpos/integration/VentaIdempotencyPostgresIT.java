@@ -3,14 +3,20 @@ package com.comercialpos.integration;
 import com.comercialpos.ComercialPosApplication;
 import com.comercialpos.domain.entity.Categoria;
 import com.comercialpos.domain.entity.EstadoSesionCaja;
+import com.comercialpos.domain.entity.MedioPago;
 import com.comercialpos.domain.entity.Producto;
 import com.comercialpos.domain.entity.RolUsuario;
 import com.comercialpos.domain.entity.SesionCaja;
+import com.comercialpos.domain.entity.TarifaAplicada;
 import com.comercialpos.domain.entity.Usuario;
 import com.comercialpos.domain.entity.VarianteProducto;
+import com.comercialpos.domain.entity.Venta;
 import com.comercialpos.dto.caja.AbrirCajaRequest;
+import com.comercialpos.dto.catalogo.ProductoRequest;
 import com.comercialpos.dto.cliente.ClienteResponse;
 import com.comercialpos.dto.cliente.CrearClienteRequest;
+import com.comercialpos.dto.venta.CotizacionVentaResponse;
+import com.comercialpos.dto.venta.CotizarVentaRequest;
 import com.comercialpos.dto.venta.CrearVentaRequest;
 import com.comercialpos.dto.venta.ItemVentaRequest;
 import com.comercialpos.dto.venta.VentaRegistroResultado;
@@ -25,6 +31,7 @@ import com.comercialpos.repository.VarianteProductoRepository;
 import com.comercialpos.repository.VentaRepository;
 import com.comercialpos.security.AuthenticatedUser;
 import com.comercialpos.service.CajaService;
+import com.comercialpos.service.CatalogoService;
 import com.comercialpos.service.ClienteService;
 import com.comercialpos.service.VentaService;
 import org.junit.jupiter.api.Test;
@@ -38,6 +45,8 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -87,10 +96,14 @@ class VentaIdempotencyPostgresIT {
         Long clienteRegistradoId;
         String keyPrincipal = "pg-it-venta-principal-0001";
         String keyClienteRegistrado = "pg-it-venta-cliente-0004";
+        String keyTransferencia = "pg-it-venta-transf-0005";
+        String keyTarjeta = "pg-it-venta-tarjeta-0006";
         String keyConcurrencia = "pg-it-venta-conc-0002";
         String keyRollback = "pg-it-venta-rollback-0003";
         String comprobanteOriginal;
         String comprobanteConCliente;
+        String comprobanteTransferencia;
+        String comprobanteTarjeta;
 
         // =====================================================================
         // CONTEXTO SPRING #1: Flyway V1+V2+V3, creacion, concurrencia, rollback
@@ -272,6 +285,164 @@ class VentaIdempotencyPostgresIT {
             assertThatThrownBy(() -> ventaService.registrarVenta(reqMismaClaveSinCliente, keyClienteRegistrado, auth1))
                     .isInstanceOf(BusinessConflictException.class);
 
+            // 6.2 Simular ventas historicas reales persistidas con hash v1 (principal) y hash v2 (cliente)
+            // para comprobar retrocompatibilidad real tras reinicio y cierre de caja en PostgreSQL 17
+            Venta ventaV1Db = ventaRepo.findWithRelacionesByUsuarioIdAndIdempotencyKey(cajero1Id, keyPrincipal).orElseThrow();
+            ventaV1Db.setRequestHash(VentaService.computeLegacyRequestHashSha256V1(
+                    new TreeMap<>(Map.of(varianteId, 2)), MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("100.00")
+            ));
+            ventaRepo.saveAndFlush(ventaV1Db);
+
+            Venta ventaV2Db = ventaRepo.findWithRelacionesByUsuarioIdAndIdempotencyKey(cajero1Id, keyClienteRegistrado).orElseThrow();
+            ventaV2Db.setRequestHash(VentaService.computeLegacyRequestHashSha256V2(
+                    new TreeMap<>(Map.of(varianteId, 1)), MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("30.00"), clienteRegistradoId
+            ));
+            ventaRepo.saveAndFlush(ventaV2Db);
+
+            // 6.3 Registrar ventas reales por TRANSFERENCIA y TARJETA (stock 14 -> 12) cumpliendo V4
+            CrearVentaRequest reqTransferencia = new CrearVentaRequest(
+                    List.of(new ItemVentaRequest(varianteId, 1)),
+                    null,
+                    "TRANSFERENCIA",
+                    "MINORISTA",
+                    clienteRegistradoId,
+                    "TRF-PG-IT-9001"
+            );
+            VentaRegistroResultado rTrf = ventaService.registrarVenta(reqTransferencia, keyTransferencia, auth1);
+            assertThat(rTrf.idempotentReplay()).isFalse();
+            assertThat(rTrf.venta().medioPago()).isEqualTo(MedioPago.TRANSFERENCIA);
+            assertThat(rTrf.venta().montoRecibido()).isNull();
+            assertThat(rTrf.venta().vuelto()).isNull();
+            assertThat(rTrf.venta().referenciaPago()).isEqualTo("TRF-PG-IT-9001");
+            comprobanteTransferencia = rTrf.venta().numeroComprobante();
+
+            CrearVentaRequest reqTarjeta = new CrearVentaRequest(
+                    List.of(new ItemVentaRequest(varianteId, 1)),
+                    null,
+                    "TARJETA",
+                    "MINORISTA",
+                    null,
+                    "AUTH-PG-IT-7712"
+            );
+            VentaRegistroResultado rTarj = ventaService.registrarVenta(reqTarjeta, keyTarjeta, auth1);
+            assertThat(rTarj.idempotentReplay()).isFalse();
+            assertThat(rTarj.venta().medioPago()).isEqualTo(MedioPago.TARJETA);
+            assertThat(rTarj.venta().montoRecibido()).isNull();
+            assertThat(rTarj.venta().vuelto()).isNull();
+            assertThat(rTarj.venta().referenciaPago()).isEqualTo("AUTH-PG-IT-7712");
+            comprobanteTarjeta = rTarj.venta().numeroComprobante();
+
+            assertThat(varianteRepo.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(12);
+            assertThat(ventaRepo.count()).isEqualTo(7);
+            assertThat(movRepo.count()).isEqualTo(7);
+
+            // 6.4 Probar V5 en PostgreSQL 17 real: regla mayorista por producto agrupando tallas,
+            //     cotizacion sin escrituras y rechazo 409 si cambia el precio entre cotizacion y confirmacion
+            CatalogoService catalogoService = ctx1.getBean(CatalogoService.class);
+            VarianteProducto var2 = new VarianteProducto(
+                    prod, "IT-ZAP-40", "Negro / 40",
+                    new BigDecimal("26.00"), new BigDecimal("22.00"), true
+            );
+            var2.setStockFisico(10);
+            var2 = varianteRepo.saveAndFlush(var2);
+            Long variante2Id = var2.getId();
+
+            Producto prodOtro = productoRepo.saveAndFlush(new Producto(cat, "Medias IT", null, true, 6));
+            VarianteProducto varMedias = new VarianteProducto(
+                    prodOtro, "IT-MED-01", "Estándar",
+                    new BigDecimal("4.50"), new BigDecimal("3.50"), true
+            );
+            varMedias.setStockFisico(10);
+            varMedias = varianteRepo.saveAndFlush(varMedias);
+            Long varianteMediasId = varMedias.getId();
+
+            // Habilitar minimo mayorista = 3 en prod (Zapatos IT)
+            catalogoService.actualizarProducto(
+                    prod.getId(),
+                    new ProductoRequest(cat.getId(), "Zapatos IT", null, true, 3)
+            );
+
+            long ventasAntesCotizar = ventaRepo.count();
+            int stockVar1Antes = varianteRepo.findById(varianteId).orElseThrow().getStockFisico();
+
+            // Cotizar carrito mixto: 1x T39 ($21) + 2x T40 ($44) + 1x Medias ($4.50) = $69.50 (ahorro $12.00)
+            CotizacionVentaResponse cotizacion = ventaService.cotizarVenta(
+                    new CotizarVentaRequest(List.of(
+                            new ItemVentaRequest(varianteId, 1),
+                            new ItemVentaRequest(variante2Id, 2),
+                            new ItemVentaRequest(varianteMediasId, 1)
+                    )),
+                    auth1
+            );
+            assertThat(cotizacion.total()).isEqualByComparingTo("69.50");
+            assertThat(cotizacion.totalMinorista()).isEqualByComparingTo("81.50");
+            assertThat(cotizacion.ahorroMayoristaTotal()).isEqualByComparingTo("12.00");
+            assertThat(cotizacion.contieneTarifaMayorista()).isTrue();
+            assertThat(ventaRepo.count()).isEqualTo(ventasAntesCotizar);
+            assertThat(varianteRepo.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(stockVar1Antes);
+
+            // Confirmar venta mixta con totalEsperado = 69.50 -> 201 con tarifas congeladas MAYORISTA + MINORISTA
+            VentaRegistroResultado rMixta = ventaService.registrarVenta(
+                    new CrearVentaRequest(
+                            List.of(
+                                    new ItemVentaRequest(varianteId, 1),
+                                    new ItemVentaRequest(variante2Id, 2),
+                                    new ItemVentaRequest(varianteMediasId, 1)
+                            ),
+                            null,
+                            "TRANSFERENCIA",
+                            "AUTO",
+                            clienteRegistradoId,
+                            "001234567",
+                            cotizacion.total()
+                    ),
+                    "pg-it-venta-mayorista-07",
+                    auth1
+            );
+            assertThat(rMixta.idempotentReplay()).isFalse();
+            assertThat(rMixta.venta().total()).isEqualByComparingTo("69.50");
+            assertThat(rMixta.venta().detalles())
+                    .extracting(d -> d.sku() + ":" + d.tarifaAplicada() + ":" + d.precioUnitario())
+                    .containsExactly(
+                            "IT-ZAP-39:MAYORISTA:21.00",
+                            "IT-ZAP-40:MAYORISTA:22.00",
+                            "IT-MED-01:MINORISTA:4.50"
+                    );
+
+            // Cambiar minimo a 10 -> totalEsperado=69.50 ya no coincide -> 409 sin descontar stock ni crear venta
+            catalogoService.actualizarProducto(
+                    prod.getId(),
+                    new ProductoRequest(cat.getId(), "Zapatos IT", null, true, 10)
+            );
+            assertThatThrownBy(() -> ventaService.registrarVenta(
+                    new CrearVentaRequest(
+                            List.of(
+                                    new ItemVentaRequest(varianteId, 1),
+                                    new ItemVentaRequest(variante2Id, 2)
+                            ),
+                            null,
+                            "TARJETA",
+                            "AUTO",
+                            null,
+                            "AUTH-STALE-01",
+                            new BigDecimal("65.00")
+                    ),
+                    "pg-it-venta-stale-08",
+                    auth1
+            )).isInstanceOf(BusinessConflictException.class);
+
+            // Simular venta historica v3 (TRANSFERENCIA) para comprobar compatibilidad v1/v2/v3 tras reinicio
+            Venta ventaV3Db = ventaRepo.findWithRelacionesByUsuarioIdAndIdempotencyKey(cajero1Id, keyTransferencia).orElseThrow();
+            ventaV3Db.setRequestHash(VentaService.computeLegacyRequestHashSha256V3(
+                    new TreeMap<>(Map.of(varianteId, 1)), MedioPago.TRANSFERENCIA, TarifaAplicada.MINORISTA,
+                    null, "TRF-PG-IT-9001", clienteRegistradoId
+            ));
+            ventaRepo.saveAndFlush(ventaV3Db);
+
+            assertThat(varianteRepo.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(11);
+            assertThat(ventaRepo.count()).isEqualTo(8);
+            assertThat(movRepo.count()).isEqualTo(8);
+
             // 7. Cerrar la caja #1 de cajero_it_1 ANTES del reinicio del backend
             SesionCaja sesion1 = sesionRepo.findById(sesion1Id).orElseThrow();
             sesion1.setEstado(EstadoSesionCaja.CERRADA);
@@ -279,7 +450,8 @@ class VentaIdempotencyPostgresIT {
             sesion1.setTotalEfectivoEsperado(new BigDecimal("150.00"));
             sesion1.setTotalContadoEfectivo(new BigDecimal("150.00"));
             sesion1.setDiferenciaEfectivo(new BigDecimal("0.00"));
-            sesion1.setTotalTransferencias(new BigDecimal("0.00"));
+            sesion1.setTotalTransferencias(new BigDecimal("25.00"));
+            sesion1.setTotalTarjetas(new BigDecimal("25.00"));
             sesionRepo.saveAndFlush(sesion1);
         }
         // ctx1 cerrado completamente: simula reinicio real del contenedor backend (cero memoria JVM previa)
@@ -311,11 +483,11 @@ class VentaIdempotencyPostgresIT {
             assertThat(trasReinicio.venta().detalles()).hasSize(1);
 
             // Verificar que NO se creo otro movimiento ni se desconto stock nuevamente
-            assertThat(varianteRepo2.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(14);
-            assertThat(ventaRepo2.count()).isEqualTo(5);
-            assertThat(movRepo2.count()).isEqualTo(5);
+            assertThat(varianteRepo2.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(11);
+            assertThat(ventaRepo2.count()).isEqualTo(8);
+            assertThat(movRepo2.count()).isEqualTo(8);
 
-            // 8.1 Reintento tras reinicio de la venta con cliente registrado -> recupera cliente original
+            // 8.1 Reintento tras reinicio de la venta historica v2 con cliente registrado -> recupera cliente original
             CrearVentaRequest reqConClienteReplay = new CrearVentaRequest(
                     List.of(new ItemVentaRequest(varianteId, 1)),
                     new BigDecimal("30.00"),
@@ -328,6 +500,45 @@ class VentaIdempotencyPostgresIT {
             assertThat(replayCliente.venta().numeroComprobante()).isEqualTo(comprobanteConCliente);
             assertThat(replayCliente.venta().clienteId()).isEqualTo(clienteRegistradoId);
             assertThat(replayCliente.venta().clienteIdentificacion()).isEqualTo("0801234567");
+
+            // 8.2 Reintentos tras reinicio de TRANSFERENCIA y TARJETA (v3) -> recuperan ventas originales
+            CrearVentaRequest reqTrfReplay = new CrearVentaRequest(
+                    List.of(new ItemVentaRequest(varianteId, 1)),
+                    null,
+                    "TRANSFERENCIA",
+                    "MINORISTA",
+                    clienteRegistradoId,
+                    "TRF-PG-IT-9001"
+            );
+            VentaRegistroResultado replayTrf = ventaService2.registrarVenta(reqTrfReplay, keyTransferencia, auth1);
+            assertThat(replayTrf.idempotentReplay()).isTrue();
+            assertThat(replayTrf.venta().numeroComprobante()).isEqualTo(comprobanteTransferencia);
+            assertThat(replayTrf.venta().referenciaPago()).isEqualTo("TRF-PG-IT-9001");
+
+            CrearVentaRequest reqTarjReplay = new CrearVentaRequest(
+                    List.of(new ItemVentaRequest(varianteId, 1)),
+                    null,
+                    "TARJETA",
+                    "MINORISTA",
+                    null,
+                    "AUTH-PG-IT-7712"
+            );
+            VentaRegistroResultado replayTarj = ventaService2.registrarVenta(reqTarjReplay, keyTarjeta, auth1);
+            assertThat(replayTarj.idempotentReplay()).isTrue();
+            assertThat(replayTarj.venta().numeroComprobante()).isEqualTo(comprobanteTarjeta);
+            assertThat(replayTarj.venta().referenciaPago()).isEqualTo("AUTH-PG-IT-7712");
+
+            // Alterar referenciaPago en TARJETA tras reinicio -> 409 Conflict
+            CrearVentaRequest reqTarjAlterada = new CrearVentaRequest(
+                    List.of(new ItemVentaRequest(varianteId, 1)),
+                    null,
+                    "TARJETA",
+                    "MINORISTA",
+                    null,
+                    "AUTH-PG-IT-OTRA"
+            );
+            assertThatThrownBy(() -> ventaService2.registrarVenta(reqTarjAlterada, keyTarjeta, auth1))
+                    .isInstanceOf(BusinessConflictException.class);
 
             // 9. Reintento tras reinicio con la misma clave pero payload distinto -> 409 Conflict
             CrearVentaRequest reqAlterado = new CrearVentaRequest(
@@ -349,9 +560,9 @@ class VentaIdempotencyPostgresIT {
             VentaRegistroResultado c2Replay = ventaService2.registrarVenta(reqC2, keyPrincipal, auth2);
             assertThat(c2Replay.idempotentReplay()).isTrue();
             assertThat(c2Replay.venta().usuarioId()).isEqualTo(cajero2Id);
-            assertThat(varianteRepo2.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(14);
-            assertThat(ventaRepo2.count()).isEqualTo(5);
-            assertThat(movRepo2.count()).isEqualTo(5);
+            assertThat(varianteRepo2.findById(varianteId).orElseThrow().getStockFisico()).isEqualTo(11);
+            assertThat(ventaRepo2.count()).isEqualTo(8);
+            assertThat(movRepo2.count()).isEqualTo(8);
         }
     }
 }

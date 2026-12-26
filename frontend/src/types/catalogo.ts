@@ -18,6 +18,7 @@ export interface VarianteItem {
   atributo: string;
   precioMinorista: number;
   precioMayorista: number;
+  productoCantidadMinimaMayorista: number | null;
   stockFisico: number;
   stockReservado: number;
   stockDisponible: number;
@@ -39,6 +40,7 @@ export interface ProductoItem {
   nombre: string;
   descripcion: string | null;
   activo: boolean;
+  cantidadMinimaMayorista: number | null;
   creadoEn: string;
   variantes: VarianteItem[];
 }
@@ -48,5 +50,6 @@ export interface ProductoPayload {
   nombre: string;
   descripcion?: string | null;
   activo?: boolean;
+  cantidadMinimaMayorista?: number | null;
 }
 

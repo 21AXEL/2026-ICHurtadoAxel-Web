@@ -2168,3 +2168,149 @@ body {
   border-color: #93c5fd;
   color: var(--text-main);
 }
+
+
+/* Acciones de tabla en Gestion de empleados */
+.table-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.btn-danger-outline {
+  background: #ffffff;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
+/* Selector de medio de pago y confirmacion en Nueva venta */
+.payment-mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+@media (max-width: 520px) {
+  .payment-mode-toggle {
+    grid-template-columns: 1fr;
+  }
+}
+
+.payment-mode-btn {
+  padding: 0.6rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: #ffffff;
+  color: #334155;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.payment-mode-btn strong {
+  font-size: 0.88rem;
+  line-height: 1.2;
+}
+
+.payment-mode-btn small {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.payment-mode-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #93c5fd;
+}
+
+.payment-mode-btn.is-selected {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.payment-mode-btn.is-selected small {
+  color: #1e40af;
+}
+
+.payment-mode-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.payment-verify-notice {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  padding: 0.72rem 0.88rem;
+  font-size: 0.84rem;
+  color: #92400e;
+  line-height: 1.45;
+}
+
+.confirm-items-list {
+  margin: 0.25rem 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.84rem;
+}
+
+.ref-code-cell {
+  display: inline-block;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* Identificacion rapida y registro inline de comprador en Nueva venta */
+.buyer-found-box {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.buyer-status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.84rem;
+  color: #475569;
+  padding: 0.35rem 0.1rem;
+}
+
+.buyer-inline-register {
+  background: #ffffff;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.buyer-inline-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+@media (max-width: 640px) {
+  .buyer-inline-fields {
+    grid-template-columns: 1fr;
+  }
+}

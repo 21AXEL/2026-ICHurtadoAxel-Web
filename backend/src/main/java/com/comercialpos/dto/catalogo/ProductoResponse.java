@@ -12,6 +12,7 @@ public record ProductoResponse(
         String nombre,
         String descripcion,
         boolean activo,
+        Integer cantidadMinimaMayorista,
         OffsetDateTime creadoEn,
         List<VarianteResponse> variantes
 ) {
@@ -23,6 +24,7 @@ public record ProductoResponse(
                 producto.getNombre(),
                 producto.getDescripcion(),
                 producto.isActivo(),
+                producto.getCantidadMinimaMayorista(),
                 producto.getCreadoEn(),
                 variantes
         );

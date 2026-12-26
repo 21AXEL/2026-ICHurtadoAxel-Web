@@ -414,13 +414,15 @@ class CajaManagementTest {
         MovimientoCaja m3 = crearMovimiento(3L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.TRANSFERENCIA, "30.00");
         MovimientoCaja m4 = crearMovimiento(4L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.ABONO_PLAN_SEPARE, MedioPago.EFECTIVO, "10.00");
         MovimientoCaja m5 = crearMovimiento(5L, sesion, cajero1, TipoMovimientoCaja.EGRESO, OrigenMovimientoCaja.EGRESO_MANUAL, MedioPago.EFECTIVO, "10.00");
+        MovimientoCaja m6 = crearMovimiento(6L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.VENTA, MedioPago.TARJETA, "45.00");
+        MovimientoCaja m7 = crearMovimiento(7L, sesion, cajero1, TipoMovimientoCaja.INGRESO, OrigenMovimientoCaja.ABONO_PLAN_SEPARE, MedioPago.TARJETA, "15.00");
 
         when(sesionCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDescIdDesc(3L, EstadoSesionCaja.ABIERTA))
                 .thenReturn(Optional.of(sesion));
         when(sesionCajaRepository.findOpenByUsuarioIdForUpdate(3L)).thenReturn(Optional.of(sesion));
         when(sesionCajaRepository.findWithUsuarioById(301L)).thenReturn(Optional.of(sesion));
         when(movimientoCajaRepository.findBySesionCajaIdOrderByFechaAscIdAsc(301L))
-                .thenReturn(List.of(m1, m2, m3, m4, m5));
+                .thenReturn(List.of(m1, m2, m3, m4, m5, m6, m7));
         when(arqueoDenominacionRepository.existsBySesionCajaId(301L)).thenReturn(false);
         when(arqueoDenominacionRepository.saveAllAndFlush(any())).thenAnswer(inv -> {
             List<ArqueoDenominacion> list = inv.getArgument(0);
@@ -432,7 +434,9 @@ class CajaManagementTest {
         });
         when(sesionCajaRepository.saveAndFlush(any(SesionCaja.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        // 1. Consultar resumen de caja abierta: 50 + (50 + 25 + 10) - 10 = 125.00 efectivo; transferencias = 30.00
+        // 1. Consultar resumen de caja abierta:
+        //    efectivo esperado = 50 + (50 + 25 + 10) - 10 = 125.00 (ni transferencias ni tarjetas alteran efectivo fisico)
+        //    transferencias = 30.00; tarjetas = 45.00 + 15.00 = 60.00
         mockMvc.perform(get("/api/caja/actual/resumen")
                         .header(AuthCookieService.TAB_ID_HEADER, TAB_CAJERO_1)
                         .cookie(cajero1Cookie))
@@ -442,12 +446,17 @@ class CajaManagementTest {
                 .andExpect(jsonPath("$.resumenFinanciero.totalVentasEfectivo").value(75.00))
                 .andExpect(jsonPath("$.resumenFinanciero.cantidadVentasEfectivo").value(2))
                 .andExpect(jsonPath("$.resumenFinanciero.totalVentasTransferencia").value(30.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalVentasTarjeta").value(45.00))
+                .andExpect(jsonPath("$.resumenFinanciero.cantidadVentasTarjeta").value(1))
                 .andExpect(jsonPath("$.resumenFinanciero.totalAbonosEfectivo").value(10.00))
+                .andExpect(jsonPath("$.resumenFinanciero.totalAbonosTarjeta").value(15.00))
+                .andExpect(jsonPath("$.resumenFinanciero.cantidadAbonosTarjeta").value(1))
                 .andExpect(jsonPath("$.resumenFinanciero.totalEgresosEfectivo").value(10.00))
                 .andExpect(jsonPath("$.resumenFinanciero.totalIngresosEfectivo").value(85.00))
                 .andExpect(jsonPath("$.resumenFinanciero.totalEfectivoEsperado").value(125.00))
                 .andExpect(jsonPath("$.resumenFinanciero.totalTransferencias").value(30.00))
-                .andExpect(jsonPath("$.resumenFinanciero.cantidadMovimientos").value(5))
+                .andExpect(jsonPath("$.resumenFinanciero.totalTarjetas").value(60.00))
+                .andExpect(jsonPath("$.resumenFinanciero.cantidadMovimientos").value(7))
                 .andExpect(jsonPath("$.resultadoCuadre").isEmpty());
 
         // 2. Cierre exacto ($125.00 = 2x50 + 1x20 + 4x1 billete + 1x1 moneda) -> CUADRADA
@@ -474,6 +483,7 @@ class CajaManagementTest {
                 .andExpect(jsonPath("$.sesion.diferenciaEfectivo").value(0.00))
                 .andExpect(jsonPath("$.sesion.resultadoCuadre").value("CUADRADA"))
                 .andExpect(jsonPath("$.sesion.totalTransferencias").value(30.00))
+                .andExpect(jsonPath("$.sesion.totalTarjetas").value(60.00))
                 .andExpect(jsonPath("$.resultadoCuadre").value("CUADRADA"))
                 .andExpect(jsonPath("$.arqueoDenominaciones.length()").value(4));
 

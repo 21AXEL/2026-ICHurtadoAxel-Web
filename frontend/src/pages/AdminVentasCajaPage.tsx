@@ -13,6 +13,7 @@ import { obtenerVentaPorId } from '../services/ventaService';
 import type { DetalleSesionCaja, EstadoSesionCaja } from '../types/caja';
 import type { UsuarioItem } from '../types/usuario';
 import type { VentaItem } from '../types/venta';
+import { getPaymentMethodLabel, getPaymentMethodPillClass } from '../utils/paymentMethods';
 import { formatUsd } from '../utils/productPresentation';
 import { getCuadreLabel, getCuadrePillClass } from '../utils/usdDenominations';
 
@@ -307,6 +308,7 @@ export function AdminVentasCajaPage() {
                   <th>Estado</th>
                   <th>Fondo inicial</th>
                   <th>Esperado / Contado</th>
+                  <th>Transf. / Tarjetas</th>
                   <th>Cuadre</th>
                   <th>Apertura</th>
                   <th>Cierre</th>
@@ -348,6 +350,21 @@ export function AdminVentasCajaPage() {
                         </>
                       ) : (
                         <span className="cell-subtext-inline">En curso</span>
+                      )}
+                    </td>
+                    <td className="nowrap-cell">
+                      {sesion.estado === 'CERRADA' ? (
+                        <>
+                          {sesion.totalTransferencias !== null
+                            ? formatUsd(sesion.totalTransferencias)
+                            : '—'}{' '}
+                          /{' '}
+                          {sesion.totalTarjetas !== null
+                            ? formatUsd(sesion.totalTarjetas)
+                            : '—'}
+                        </>
+                      ) : (
+                        <span className="cell-subtext-inline">Ver detalle</span>
                       )}
                     </td>
                     <td>
@@ -475,6 +492,7 @@ export function AdminVentasCajaPage() {
                   <th>Cajero responsable</th>
                   <th>Sesión</th>
                   <th>Artículos</th>
+                  <th>Medio de pago / Ref.</th>
                   <th>Total</th>
                   <th>Detalle</th>
                 </tr>
@@ -511,7 +529,24 @@ export function AdminVentasCajaPage() {
                         .join(', ')}
                     </td>
                     <td>
+                      <span className={getPaymentMethodPillClass(v.medioPago)}>
+                        {getPaymentMethodLabel(v.medioPago)}
+                      </span>
+                      {v.referenciaPago && (
+                        <div className="cell-subtext">
+                          <code className="ref-code-cell" title={v.referenciaPago}>
+                            {v.referenciaPago}
+                          </code>
+                        </div>
+                      )}
+                    </td>
+                    <td>
                       <strong>{formatUsd(v.total)}</strong>
+                      {v.detalles.some((d) => d.tarifaAplicada === 'MAYORISTA') && (
+                        <div className="cell-subtext">
+                          <span className="pill pill-info">Incluye mayorista</span>
+                        </div>
+                      )}
                     </td>
                     <td>
                       <button

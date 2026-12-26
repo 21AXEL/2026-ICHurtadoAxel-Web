@@ -334,7 +334,18 @@ export function ConsultaProductosPage({ mode }: ConsultaProductosPageProps) {
                         <td>
                           <strong>{formatUsd(soleVar.precioMinorista)}</strong>
                         </td>
-                        <td>{formatUsd(soleVar.precioMayorista)}</td>
+                        <td>
+                          <div className="price-cell-stack">
+                            <span>{formatUsd(soleVar.precioMayorista)}</span>
+                            {prod.cantidadMinimaMayorista !== null ? (
+                              <span className="pill pill-info">
+                                Mayorista desde {prod.cantidadMinimaMayorista} unidades
+                              </span>
+                            ) : (
+                              <span className="cell-subtext">Solo precio minorista</span>
+                            )}
+                          </div>
+                        </td>
                         <td>
                           <div className="price-cell-stack">
                             <span
@@ -455,15 +466,24 @@ export function ConsultaProductosPage({ mode }: ConsultaProductosPageProps) {
                         )}
                       </td>
                       <td>
-                        {selectedVar ? (
-                          formatUsd(selectedVar.precioMayorista)
-                        ) : (
-                          <span>
-                            {formatPriceRange(
-                              variantesVisibles.map((v) => v.precioMayorista)
-                            )}
-                          </span>
-                        )}
+                        <div className="price-cell-stack">
+                          {selectedVar ? (
+                            <span>{formatUsd(selectedVar.precioMayorista)}</span>
+                          ) : (
+                            <span>
+                              {formatPriceRange(
+                                variantesVisibles.map((v) => v.precioMayorista)
+                              )}
+                            </span>
+                          )}
+                          {prod.cantidadMinimaMayorista !== null ? (
+                            <span className="pill pill-info">
+                              Mayorista desde {prod.cantidadMinimaMayorista} unidades
+                            </span>
+                          ) : (
+                            <span className="cell-subtext">Solo precio minorista</span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         {selectedVar ? (

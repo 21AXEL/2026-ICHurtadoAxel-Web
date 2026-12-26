@@ -44,6 +44,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -94,7 +95,7 @@ class VentaConcurrencyAndTransactionTest {
         );
         return new VentaService(
                 executor, ventaRepository, detalleVentaRepository,
-                movimientoCajaRepository, sesionCajaRepository, usuarioRepository
+                movimientoCajaRepository, sesionCajaRepository, varianteRepository, usuarioRepository
         );
     }
 
@@ -113,11 +114,13 @@ class VentaConcurrencyAndTransactionTest {
                 AuthenticatedUser.class,
                 TreeMap.class,
                 BigDecimal.class,
-                MedioPago.class,
-                TarifaAplicada.class,
-                Long.class,
                 String.class,
-                String.class
+                MedioPago.class,
+                Long.class,
+                BigDecimal.class,
+                String.class,
+                String.class,
+                Set.class
         );
         Transactional txAtomic = atomicMethod.getAnnotation(Transactional.class);
         assertThat(txAtomic).isNotNull();
@@ -127,7 +130,7 @@ class VentaConcurrencyAndTransactionTest {
                 "buscarVentaIdempotente",
                 AuthenticatedUser.class,
                 String.class,
-                String.class
+                Set.class
         );
         Transactional txLookup = lookupMethod.getAnnotation(Transactional.class);
         assertThat(txLookup).isNotNull();
@@ -143,14 +146,44 @@ class VentaConcurrencyAndTransactionTest {
         assertThat(varianteLock).isNotNull();
         assertThat(varianteLock.value()).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
 
-        // Verificar que request_hash incluye clienteId de forma determinista
+        // Verificar que request_hash v4 distingue clienteId, medioPago, referenciaPago y totalEsperado,
+        // y que computeAcceptedRequestHashes conserva compatibilidad v3/v2/v1 cuando totalEsperado es null
         TreeMap<Long, Integer> items = new TreeMap<>();
         items.put(100L, 2);
-        String hashCf = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"), null);
-        String hashC1 = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"), 10L);
-        String hashC2 = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"), 11L);
-        assertThat(hashCf).hasSize(64).isNotEqualTo(hashC1);
+        String hashCf = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, new BigDecimal("50.00"), null, null, null);
+        String hashCfTot = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, new BigDecimal("50.00"), null, null, new BigDecimal("50.00"));
+        String hashC1 = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, new BigDecimal("50.00"), null, 10L, null);
+        String hashC2 = VentaService.computeRequestHashSha256(items, MedioPago.EFECTIVO, new BigDecimal("50.00"), null, 11L, null);
+        String hashTrf1 = VentaService.computeRequestHashSha256(items, MedioPago.TRANSFERENCIA, null, "TRF-001", null, null);
+        String hashTrf2 = VentaService.computeRequestHashSha256(items, MedioPago.TRANSFERENCIA, null, "TRF-002", null, null);
+        String hashTarj = VentaService.computeRequestHashSha256(items, MedioPago.TARJETA, null, "TRF-001", null, null);
+
+        assertThat(hashCf).hasSize(64).isNotEqualTo(hashC1).isNotEqualTo(hashCfTot);
         assertThat(hashC1).hasSize(64).isNotEqualTo(hashC2);
+        assertThat(hashTrf1).hasSize(64).isNotEqualTo(hashTrf2).isNotEqualTo(hashTarj);
+
+        Set<String> acceptedEfCf = VentaService.computeAcceptedRequestHashes(
+                items, MedioPago.EFECTIVO, new BigDecimal("50.00"), null, null, null
+        );
+        assertThat(acceptedEfCf).containsExactly(
+                hashCf,
+                VentaService.computeLegacyRequestHashSha256V3(items, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"), null, null),
+                VentaService.computeLegacyRequestHashSha256V2(items, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"), null),
+                VentaService.computeLegacyRequestHashSha256V1(items, MedioPago.EFECTIVO, TarifaAplicada.MINORISTA, new BigDecimal("50.00"))
+        );
+
+        Set<String> acceptedTarjetaConTotal = VentaService.computeAcceptedRequestHashes(
+                items, MedioPago.TARJETA, null, "AUTH-001", null, new BigDecimal("42.00")
+        );
+        assertThat(acceptedTarjetaConTotal).hasSize(1);
+
+        Set<String> acceptedTarjetaLegacy = VentaService.computeAcceptedRequestHashes(
+                items, MedioPago.TARJETA, null, "TRF-001", null, null
+        );
+        assertThat(acceptedTarjetaLegacy).containsExactly(
+                hashTarj,
+                VentaService.computeLegacyRequestHashSha256V3(items, MedioPago.TARJETA, TarifaAplicada.MINORISTA, null, "TRF-001", null)
+        );
     }
 
     @Test

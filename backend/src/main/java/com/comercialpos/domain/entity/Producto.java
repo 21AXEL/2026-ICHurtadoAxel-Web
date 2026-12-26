@@ -34,6 +34,9 @@ public class Producto {
     @Column(name = "activo", nullable = false)
     private boolean activo = true;
 
+    @Column(name = "cantidad_minima_mayorista")
+    private Integer cantidadMinimaMayorista;
+
     @Column(name = "creado_en", nullable = false, updatable = false)
     private OffsetDateTime creadoEn;
 
@@ -41,10 +44,21 @@ public class Producto {
     }
 
     public Producto(Categoria categoria, String nombre, String descripcion, boolean activo) {
+        this(categoria, nombre, descripcion, activo, null);
+    }
+
+    public Producto(
+            Categoria categoria,
+            String nombre,
+            String descripcion,
+            boolean activo,
+            Integer cantidadMinimaMayorista
+    ) {
         this.categoria = categoria;
         this.nombre = nombre;
         this.descripcion = descripcion;
         this.activo = activo;
+        this.cantidadMinimaMayorista = cantidadMinimaMayorista;
     }
 
     @PrePersist
@@ -92,6 +106,14 @@ public class Producto {
 
     public void setActivo(boolean activo) {
         this.activo = activo;
+    }
+
+    public Integer getCantidadMinimaMayorista() {
+        return cantidadMinimaMayorista;
+    }
+
+    public void setCantidadMinimaMayorista(Integer cantidadMinimaMayorista) {
+        this.cantidadMinimaMayorista = cantidadMinimaMayorista;
     }
 
     public OffsetDateTime getCreadoEn() {

@@ -607,18 +607,26 @@ export function MiCajaPage() {
                     </span>
                   </dd>
                 </div>
-                {(resumenFinanciero.totalVentasTransferencia > 0 ||
-                  resumenFinanciero.cantidadVentasTransferencia > 0) && (
-                  <div className="caja-detail-item">
-                    <dt>Ventas por transferencia</dt>
-                    <dd>
-                      {formatUsd(resumenFinanciero.totalVentasTransferencia)}{' '}
-                      <span className="cell-subtext-inline">
-                        ({resumenFinanciero.cantidadVentasTransferencia})
-                      </span>
-                    </dd>
-                  </div>
-                )}
+                <div className="caja-detail-item">
+                  <dt>Transferencias (fuera de gaveta)</dt>
+                  <dd>
+                    {formatUsd(resumenFinanciero.totalTransferencias)}{' '}
+                    <span className="cell-subtext-inline">
+                      ({resumenFinanciero.cantidadVentasTransferencia}{' '}
+                      {resumenFinanciero.cantidadVentasTransferencia === 1 ? 'venta' : 'ventas'})
+                    </span>
+                  </dd>
+                </div>
+                <div className="caja-detail-item">
+                  <dt>Tarjetas (fuera de gaveta)</dt>
+                  <dd>
+                    {formatUsd(resumenFinanciero.totalTarjetas)}{' '}
+                    <span className="cell-subtext-inline">
+                      ({resumenFinanciero.cantidadVentasTarjeta}{' '}
+                      {resumenFinanciero.cantidadVentasTarjeta === 1 ? 'venta' : 'ventas'})
+                    </span>
+                  </dd>
+                </div>
                 {(resumenFinanciero.totalAbonosEfectivo > 0 ||
                   resumenFinanciero.cantidadAbonosEfectivo > 0) && (
                   <div className="caja-detail-item">
@@ -643,6 +651,18 @@ export function MiCajaPage() {
                     </dd>
                   </div>
                 )}
+                {(resumenFinanciero.totalAbonosTarjeta > 0 ||
+                  resumenFinanciero.cantidadAbonosTarjeta > 0) && (
+                  <div className="caja-detail-item">
+                    <dt>Abonos Plan Separe (tarjeta)</dt>
+                    <dd>
+                      {formatUsd(resumenFinanciero.totalAbonosTarjeta)}{' '}
+                      <span className="cell-subtext-inline">
+                        ({resumenFinanciero.cantidadAbonosTarjeta})
+                      </span>
+                    </dd>
+                  </div>
+                )}
                 {(resumenFinanciero.totalEgresosEfectivo > 0 ||
                   resumenFinanciero.cantidadEgresosEfectivo > 0) && (
                   <div className="caja-detail-item">
@@ -656,11 +676,7 @@ export function MiCajaPage() {
                   </div>
                 )}
                 <div className="caja-detail-item">
-                  <dt>Transferencias (separado del efectivo)</dt>
-                  <dd>{formatUsd(resumenFinanciero.totalTransferencias)}</dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Efectivo esperado en caja</dt>
+                  <dt>Efectivo físico esperado en caja</dt>
                   <dd className="caja-amount-highlight">
                     {formatUsd(resumenFinanciero.totalEfectivoEsperado)}
                   </dd>
@@ -677,9 +693,9 @@ export function MiCajaPage() {
               <div>
                 <h2 id="arqueo-caja-titulo">Contar dinero de caja</h2>
                 <p className="panel-description">
-                  Ingresa las unidades físicas de billetes y monedas USD que hay en tu gaveta. El
-                  resultado definitivo del arqueo y la diferencia se calculan y validan en Spring
-                  Boot al confirmar el cierre.
+                  Ingresa únicamente los billetes y monedas USD físicos que hay en tu gaveta. Los
+                  cobros por transferencia y tarjeta no se suman al efectivo esperado ni al arqueo
+                  físico.
                 </p>
               </div>
               {closeStep === 'edit' && (
@@ -1134,6 +1150,7 @@ export function MiCajaPage() {
                   <th>Estado</th>
                   <th>Fondo inicial</th>
                   <th>Esperado / Contado</th>
+                  <th>Transf. / Tarjetas</th>
                   <th>Cuadre</th>
                   <th>Apertura</th>
                   <th>Cierre</th>
@@ -1171,6 +1188,21 @@ export function MiCajaPage() {
                         </>
                       ) : (
                         <span className="cell-subtext-inline">En curso</span>
+                      )}
+                    </td>
+                    <td className="nowrap-cell">
+                      {sesion.estado === 'CERRADA' ? (
+                        <>
+                          {sesion.totalTransferencias !== null
+                            ? formatUsd(sesion.totalTransferencias)
+                            : '—'}{' '}
+                          /{' '}
+                          {sesion.totalTarjetas !== null
+                            ? formatUsd(sesion.totalTarjetas)
+                            : '—'}
+                        </>
+                      ) : (
+                        <span className="cell-subtext-inline">Ver detalle</span>
                       )}
                     </td>
                     <td>
