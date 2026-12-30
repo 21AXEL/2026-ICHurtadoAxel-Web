@@ -27,6 +27,7 @@ import com.comercialpos.repository.MovimientoCajaRepository;
 import com.comercialpos.repository.SesionCajaRepository;
 import com.comercialpos.repository.UsuarioRepository;
 import com.comercialpos.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -35,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -78,6 +80,7 @@ public class CajaService {
     private final UsuarioRepository usuarioRepository;
     private final MovimientoCajaRepository movimientoCajaRepository;
     private final ArqueoDenominacionRepository arqueoDenominacionRepository;
+    private PeriodoMensualGuard periodoMensualGuard;
 
     public CajaService(
             SesionCajaRepository sesionCajaRepository,
@@ -91,6 +94,11 @@ public class CajaService {
         this.arqueoDenominacionRepository = arqueoDenominacionRepository;
     }
 
+    @Autowired(required = false)
+    public void setPeriodoMensualGuard(PeriodoMensualGuard periodoMensualGuard) {
+        this.periodoMensualGuard = periodoMensualGuard;
+    }
+
     @Transactional
     public SesionCajaResponse abrirCaja(
             AbrirCajaRequest request,
@@ -101,6 +109,10 @@ public class CajaService {
         }
 
         BigDecimal montoInicial = normalizeMontoInicial(request != null ? request.montoInicial() : null);
+
+        if (periodoMensualGuard != null) {
+            periodoMensualGuard.protegerEscrituraPeriodoActual();
+        }
 
         // Bloqueo pesimista sobre el usuario para serializar aperturas concurrentes del mismo cajero
         // sin bloquear aperturas independientes de otros cajeros.
@@ -191,6 +203,16 @@ public class CajaService {
         }
         if (totalContadoEfectivo.compareTo(MONTO_MAXIMO) > 0) {
             throw new BusinessValidationException("El total contado en efectivo excede el límite máximo permitido");
+        }
+
+        // 1.5 Coordinar Nivel 0 (periodo mensual) antes de bloquear la sesion ABIERTA (evita carrera con cierre mensual)
+        if (periodoMensualGuard != null) {
+            YearMonth mesActual = YearMonth.now(ZONA_ECUADOR);
+            YearMonth mesApertura = sesionCajaRepository
+                    .findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDescIdDesc(responsable.getId(), EstadoSesionCaja.ABIERTA)
+                    .map(s -> YearMonth.from(s.getFechaApertura().atZoneSameInstant(ZONA_ECUADOR)))
+                    .orElse(null);
+            periodoMensualGuard.protegerEscrituraPeriodosOrdenados(mesApertura, mesActual);
         }
 
         // 2. Bloquear la sesion ABIERTA del usuario con PESSIMISTIC_WRITE (compatible con VentaTransactionExecutor)

@@ -17,6 +17,7 @@ import com.comercialpos.repository.AjusteInventarioRepository;
 import com.comercialpos.repository.UsuarioRepository;
 import com.comercialpos.repository.VarianteProductoRepository;
 import com.comercialpos.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +34,7 @@ public class InventarioService {
     private final VarianteProductoRepository varianteRepository;
     private final AjusteInventarioRepository ajusteInventarioRepository;
     private final UsuarioRepository usuarioRepository;
+    private PeriodoMensualGuard periodoMensualGuard;
 
     public InventarioService(
             VarianteProductoRepository varianteRepository,
@@ -44,11 +46,19 @@ public class InventarioService {
         this.usuarioRepository = usuarioRepository;
     }
 
+    @Autowired(required = false)
+    public void setPeriodoMensualGuard(PeriodoMensualGuard periodoMensualGuard) {
+        this.periodoMensualGuard = periodoMensualGuard;
+    }
+
     @Transactional
     public EntradaInventarioResponse registrarEntrada(
             EntradaInventarioRequest request,
             AuthenticatedUser authenticatedUser
     ) {
+        if (periodoMensualGuard != null) {
+            periodoMensualGuard.protegerEscrituraPeriodoActual();
+        }
         Usuario responsable = resolveResponsable(authenticatedUser, "entradas de inventario");
 
         if (request.cantidad() == null || request.cantidad() <= 0) {
@@ -92,6 +102,9 @@ public class InventarioService {
             CorreccionInventarioRequest request,
             AuthenticatedUser authenticatedUser
     ) {
+        if (periodoMensualGuard != null) {
+            periodoMensualGuard.protegerEscrituraPeriodoActual();
+        }
         Usuario responsable = resolveResponsable(authenticatedUser, "correcciones de inventario");
 
         if (request.stockFisicoContado() == null || request.stockFisicoContado() < 0) {
@@ -152,6 +165,9 @@ public class InventarioService {
             BajaDanoInventarioRequest request,
             AuthenticatedUser authenticatedUser
     ) {
+        if (periodoMensualGuard != null) {
+            periodoMensualGuard.protegerEscrituraPeriodoActual();
+        }
         Usuario responsable = resolveResponsable(authenticatedUser, "bajas por daños");
 
         if (request.cantidad() == null || request.cantidad() <= 0) {

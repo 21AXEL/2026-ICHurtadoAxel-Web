@@ -45,12 +45,14 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Analíticas',
       to: '/admin/analiticas',
-      description: 'Indicadores de ventas por período, por cajero y productos destacados.',
+      description: 'Dashboard gerencial de actividad comercial, recaudación real, Plan Separe, rankings y cajeros.',
+      implemented: true,
     },
     {
       label: 'Metas',
       to: '/admin/metas',
-      description: 'Configuración y seguimiento de metas mensuales de ventas.',
+      description: 'Configuración y seguimiento real de metas mensuales de actividad comercial completada.',
+      implemented: true,
     },
     {
       label: 'Cierre mensual e informes',
@@ -87,7 +89,8 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
     {
       label: 'Plan Separe',
       to: '/cajero/plan-separe',
-      description: 'Creación de apartados, registro de abonos y entrega de mercadería.',
+      description: 'Creación de apartados con reserva de stock, registro de abonos y entrega al completar pago.',
+      implemented: true,
     },
     {
       label: 'Mi caja',

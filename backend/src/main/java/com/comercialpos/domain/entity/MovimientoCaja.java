@@ -88,6 +88,28 @@ public class MovimientoCaja {
         return mov;
     }
 
+    public static MovimientoCaja ingresoPorAbonoPlanSepare(
+            SesionCaja sesionCaja,
+            Usuario usuario,
+            Long abonoPlanSepareId,
+            MedioPago medioPago,
+            BigDecimal montoRealAbono,
+            String descripcion
+    ) {
+        MovimientoCaja mov = new MovimientoCaja();
+        mov.sesionCaja = sesionCaja;
+        mov.usuario = usuario;
+        mov.venta = null;
+        mov.abonoPlanSepareId = abonoPlanSepareId;
+        mov.tipoMovimiento = TipoMovimientoCaja.INGRESO;
+        mov.origen = OrigenMovimientoCaja.ABONO_PLAN_SEPARE;
+        mov.medioPago = medioPago;
+        mov.monto = montoRealAbono;
+        mov.descripcion = descripcion;
+        mov.fecha = OffsetDateTime.now(ZONA_ECUADOR);
+        return mov;
+    }
+
     @PrePersist
     void prePersist() {
         if (this.fecha == null) {

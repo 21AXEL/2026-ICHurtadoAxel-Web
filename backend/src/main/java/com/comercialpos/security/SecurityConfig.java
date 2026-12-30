@@ -72,8 +72,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/auth/me")
                                 .hasAnyRole("ADMINISTRADOR", "ENCARGADO_INVENTARIO", "CAJERO")
 
-                        // Gerente / Dueno (ADMINISTRADOR): empleados, analiticas, metas y rutas administrativas
-                        .requestMatchers("/api/admin/**", "/api/usuarios/**", "/api/analiticas/**", "/api/metas/**")
+                        // Gerente / Dueno (ADMINISTRADOR): empleados, analiticas, metas, cierres mensuales y rutas administrativas
+                        .requestMatchers("/api/admin/**", "/api/usuarios/**", "/api/analiticas/**", "/api/metas/**", "/api/cierres-mensuales/**")
                                 .hasRole("ADMINISTRADOR")
 
                         // Catalogo (productos, variantes y precios): lectura para los 3 roles; creacion/edicion exclusiva ADMINISTRADOR

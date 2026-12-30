@@ -24,6 +24,7 @@ import com.comercialpos.repository.UsuarioRepository;
 import com.comercialpos.repository.VarianteProductoRepository;
 import com.comercialpos.repository.VentaRepository;
 import com.comercialpos.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,6 +56,7 @@ public class VentaTransactionExecutor {
     private final VarianteProductoRepository varianteRepository;
     private final ClienteRepository clienteRepository;
     private final UsuarioRepository usuarioRepository;
+    private PeriodoMensualGuard periodoMensualGuard;
 
     public VentaTransactionExecutor(
             VentaRepository ventaRepository,
@@ -72,6 +74,11 @@ public class VentaTransactionExecutor {
         this.varianteRepository = varianteRepository;
         this.clienteRepository = clienteRepository;
         this.usuarioRepository = usuarioRepository;
+    }
+
+    @Autowired(required = false)
+    public void setPeriodoMensualGuard(PeriodoMensualGuard periodoMensualGuard) {
+        this.periodoMensualGuard = periodoMensualGuard;
     }
 
     /**
@@ -104,6 +111,11 @@ public class VentaTransactionExecutor {
             String primaryRequestHash,
             Set<String> acceptedRequestHashes
     ) {
+        // 0. Bloqueo compartido de Nivel 0 sobre el periodo mensual actual (coordinacion con cierre mensual)
+        if (periodoMensualGuard != null) {
+            periodoMensualGuard.protegerEscrituraPeriodoActual();
+        }
+
         // 1. Verificar usuario activo desde Spring Security (nunca desde el cliente)
         Usuario responsable = resolveUsuarioActivo(authenticatedUser);
 

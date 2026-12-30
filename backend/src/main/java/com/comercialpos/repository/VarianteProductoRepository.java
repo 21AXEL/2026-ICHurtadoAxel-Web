@@ -29,4 +29,7 @@ public interface VarianteProductoRepository extends JpaRepository<VarianteProduc
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT v FROM VarianteProducto v JOIN FETCH v.producto p JOIN FETCH p.categoria WHERE v.id = :id")
     Optional<VarianteProducto> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("SELECT COALESCE(SUM(v.stockReservado), 0) FROM VarianteProducto v")
+    long sumStockReservadoTotal();
 }

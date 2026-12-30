@@ -4,6 +4,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { SessionLoadingScreen } from './components/SessionLoadingScreen';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminVentasCajaPage } from './pages/AdminVentasCajaPage';
+import { AnaliticasPage } from './pages/AnaliticasPage';
 import { BajasDanosInventarioPage } from './pages/BajasDanosInventarioPage';
 import { CajeroHistorialVentasPage } from './pages/CajeroHistorialVentasPage';
 import { CajeroProductosPage } from './pages/CajeroProductosPage';
@@ -15,9 +16,11 @@ import { EmpleadosPage } from './pages/EmpleadosPage';
 import { EntradasInventarioPage } from './pages/EntradasInventarioPage';
 import { ExistenciasPage } from './pages/ExistenciasPage';
 import { LoginPage } from './pages/LoginPage';
+import { MetasPage } from './pages/MetasPage';
 import { MiCajaPage } from './pages/MiCajaPage';
 import { NuevaVentaPage } from './pages/NuevaVentaPage';
 import { PendingModulePage } from './pages/PendingModulePage';
+import { PlanSeparePage } from './pages/PlanSeparePage';
 import { RoleHomePage } from './pages/RoleHomePage';
 import { getHomeRouteForRole } from './types/auth';
 
@@ -53,24 +56,8 @@ function App() {
             <Route path="inventario" element={<ExistenciasPage mode="gerente" />} />
             <Route path="empleados" element={<EmpleadosPage />} />
             <Route path="ventas-caja" element={<AdminVentasCajaPage />} />
-            <Route
-              path="analiticas"
-              element={
-                <PendingModulePage
-                  title="Analíticas"
-                  description="Indicadores de ventas por período, por cajero y productos destacados."
-                />
-              }
-            />
-            <Route
-              path="metas"
-              element={
-                <PendingModulePage
-                  title="Metas"
-                  description="Configuración y seguimiento de metas mensuales de ventas."
-                />
-              }
-            />
+            <Route path="analiticas" element={<AnaliticasPage />} />
+            <Route path="metas" element={<MetasPage />} />
             <Route
               path="cierre-mensual"
               element={
@@ -95,15 +82,7 @@ function App() {
             <Route path="nueva-venta" element={<NuevaVentaPage />} />
             <Route path="productos" element={<CajeroProductosPage />} />
             <Route path="clientes" element={<ClientesPage />} />
-            <Route
-              path="plan-separe"
-              element={
-                <PendingModulePage
-                  title="Plan Separe"
-                  description="Creación de apartados, registro de abonos y entrega de mercadería."
-                />
-              }
-            />
+            <Route path="plan-separe" element={<PlanSeparePage />} />
             <Route path="mi-caja" element={<MiCajaPage />} />
             <Route path="historial" element={<CajeroHistorialVentasPage />} />
           </Route>
