@@ -44,18 +44,13 @@ export function EntradasInventarioPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-inventory">Operación de inventario</span>
           <h2>Entradas de mercancía</h2>
-          <p className="welcome-subtitle">
-            Registra ingresos de unidades al inventario físico. Las existencias se actualizan en
-            vivo para todos los roles.
-          </p>
         </div>
 
         <div className="live-status-bar">
           <span className="live-indicator" title="Consulta automática cada 5 segundos cuando esta pestaña está visible">
             <span className={`live-dot ${isRefreshing ? 'is-syncing' : ''}`} aria-hidden="true" />
-            <span>Actualización en vivo · {formatTime(lastUpdatedAt)}</span>
+            <span>En vivo · {formatTime(lastUpdatedAt)}</span>
           </span>
           <button
             type="button"
@@ -66,7 +61,7 @@ export function EntradasInventarioPage() {
             {isRefreshing ? 'Actualizando...' : 'Actualizar'}
           </button>
           <Link to="/inventario/existencias" className="btn btn-outline btn-sm">
-            ← Volver a existencias
+            Existencias
           </Link>
         </div>
       </div>
@@ -90,12 +85,7 @@ export function EntradasInventarioPage() {
 
         <section className="panel-card" aria-labelledby="variantes-stock-titulo">
           <div className="panel-header-row">
-            <div>
-              <h2 id="variantes-stock-titulo">Variantes activas y stock actual</h2>
-              <p className="panel-description">
-                Haz clic en una variante para cargarla en el formulario de entrada.
-              </p>
-            </div>
+            <h2 id="variantes-stock-titulo">Variantes activas ({filteredTable.length})</h2>
           </div>
 
           <div className="filter-bar">
@@ -177,8 +167,7 @@ export function EntradasInventarioPage() {
         variantes={existencias}
         defaultTipo="ENTRADA"
         refreshTrigger={historyRefreshKey}
-        title="Historial reciente de entradas"
-        description="Revisa los ingresos registrados recientemente o cambia el filtro para ver todos los movimientos."
+        title="Historial de entradas"
       />
     </div>
   );

@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ConfirmDiscardChangesModal } from './ConfirmDiscardChangesModal';
 import { ApiError } from '../services/apiClient';
 import { actualizarVariante, crearVariante } from '../services/catalogoService';
 import type { ProductoItem, VarianteItem } from '../types/catalogo';
+import {
+  formatAutoSkuBadge,
+  formatVarianteCreatedMessage,
+  validateVarianteFormFields,
+} from '../utils/catalogoSkuFlow';
 import { classifyProduct, formatUsd, isAtributoEstandar } from '../utils/productPresentation';
+import { formatMayoristaDesde } from '../utils/quantityFormat';
+import {
+  hasVarianteFormChanges,
+  requestGuardedExit,
+  type VarianteFormDirtyState,
+} from '../utils/unsavedChanges';
 
-const SKU_PATTERN = /^[a-zA-Z0-9._/-]+$/;
-
-interface FormSnapshot {
-  sku: string;
-  atributo: string;
-  precioMinorista: string;
-  precioMayorista: string;
-  activo: boolean;
-}
+type FormSnapshot = VarianteFormDirtyState;
+type PendingDiscardAction = 'close' | 'back' | null;
 
 const EMPTY_SNAPSHOT: FormSnapshot = {
-  sku: '',
   atributo: '',
   precioMinorista: '',
   precioMayorista: '',
@@ -35,7 +39,7 @@ function formatVarianteError(err: unknown): string {
       case 404:
         return err.message || 'El producto o la variante solicitada no existe.';
       case 409:
-        return err.message || 'Ya existe una variante registrada con ese SKU.';
+        return err.message || 'Ya existe un registro con ese código.';
       default:
         return err.message || 'No se pudo completar la operación.';
     }
@@ -59,13 +63,13 @@ export function VariantesModal({
   const navigate = useNavigate();
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const skuInputRef = useRef<HTMLInputElement | null>(null);
+  const atributoInputRef = useRef<HTMLInputElement | null>(null);
   const newButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const [showForm, setShowForm] = useState(false);
   const [editingVarianteId, setEditingVarianteId] = useState<number | null>(null);
-  const [varSku, setVarSku] = useState('');
+  const [editingVarianteSku, setEditingVarianteSku] = useState<string | null>(null);
   const [varAtributo, setVarAtributo] = useState('');
   const [varPrecioMinorista, setVarPrecioMinorista] = useState('');
   const [varPrecioMayorista, setVarPrecioMayorista] = useState('');
@@ -74,39 +78,43 @@ export function VariantesModal({
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<PendingDiscardAction>(null);
 
   const isOpen = producto !== null;
   const productoId = producto?.id ?? null;
 
   const hasUnsavedChanges = useMemo(() => {
     if (!showForm) return false;
-    return (
-      varSku !== initialSnapshot.sku ||
-      varAtributo !== initialSnapshot.atributo ||
-      varPrecioMinorista !== initialSnapshot.precioMinorista ||
-      varPrecioMayorista !== initialSnapshot.precioMayorista ||
-      varActivo !== initialSnapshot.activo
+    return hasVarianteFormChanges(
+      {
+        atributo: varAtributo,
+        precioMinorista: varPrecioMinorista,
+        precioMayorista: varPrecioMayorista,
+        activo: varActivo,
+      },
+      initialSnapshot
     );
-  }, [showForm, varSku, varAtributo, varPrecioMinorista, varPrecioMayorista, varActivo, initialSnapshot]);
-
-  const confirmDiscardIfDirty = useCallback((): boolean => {
-    if (!hasUnsavedChanges) return true;
-    return window.confirm(
-      'Tienes cambios sin guardar en el formulario de variante. ¿Deseas descartarlos?'
-    );
-  }, [hasUnsavedChanges]);
+  }, [showForm, varAtributo, varPrecioMinorista, varPrecioMayorista, varActivo, initialSnapshot]);
 
   const requestCloseModal = useCallback(() => {
-    if (isSaving) return;
-    if (!confirmDiscardIfDirty()) return;
-    onClose();
-  }, [confirmDiscardIfDirty, isSaving, onClose]);
+    requestGuardedExit({
+      isDirty: hasUnsavedChanges,
+      isBusy: isSaving,
+      hasPendingConfirmation: pendingDiscardAction !== null,
+      onProceed: onClose,
+      onPromptDiscard: () => setPendingDiscardAction('close'),
+    });
+  }, [hasUnsavedChanges, isSaving, onClose, pendingDiscardAction]);
+
+  const handleKeepEditing = useCallback(() => {
+    setPendingDiscardAction(null);
+  }, []);
 
   // Reiniciar estado interno cuando se abre otro producto en el modal
   useEffect(() => {
     if (!isOpen) return;
     setEditingVarianteId(null);
-    setVarSku('');
+    setEditingVarianteSku(null);
     setVarAtributo('');
     setVarPrecioMinorista('');
     setVarPrecioMayorista('');
@@ -114,9 +122,10 @@ export function VariantesModal({
     setInitialSnapshot(EMPTY_SNAPSHOT);
     setFormError(null);
     setSuccessMessage(null);
+    setPendingDiscardAction(null);
     setShowForm(openCreateOnOpen);
     if (openCreateOnOpen) {
-      window.setTimeout(() => skuInputRef.current?.focus(), 35);
+      window.setTimeout(() => atributoInputRef.current?.focus(), 35);
     }
   }, [isOpen, productoId, openCreateOnOpen]);
 
@@ -143,13 +152,16 @@ export function VariantesModal({
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (pendingDiscardAction !== null) {
+          return;
+        }
         event.preventDefault();
         requestCloseModal();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, requestCloseModal]);
+  }, [isOpen, pendingDiscardAction, requestCloseModal]);
 
   if (!producto) {
     return null;
@@ -171,12 +183,8 @@ export function VariantesModal({
 
   const modalHeaderSubtitle =
     productKind === 'sin_variantes'
-      ? 'Este producto aún no tiene variantes registradas y no está listo para vender. Configura su primera variante con SKU y precios.'
-      : productKind === 'simple'
-        ? 'Actualmente es un producto simple (presentación Estándar). Puedes actualizar su SKU y precios o añadir nuevas opciones comerciales.'
-        : productKind === 'unica_opcion'
-          ? 'Producto con una única opción registrada. Puedes editarla directamente o añadir más opciones cuando las necesites.'
-          : 'Administra cada opción comercial de forma individual sin afectar a las demás. El stock se consulta aquí en modo solo lectura.';
+      ? 'Sin variantes registradas. Configura precios y presentación para habilitar la venta.'
+      : null;
 
   const newVariantButtonLabel =
     productKind === 'sin_variantes'
@@ -187,7 +195,7 @@ export function VariantesModal({
 
   const openCreateForm = () => {
     setEditingVarianteId(null);
-    setVarSku('');
+    setEditingVarianteSku(null);
     setVarAtributo('');
     setVarPrecioMinorista('');
     setVarPrecioMayorista('');
@@ -196,19 +204,18 @@ export function VariantesModal({
     setFormError(null);
     setSuccessMessage(null);
     setShowForm(true);
-    window.setTimeout(() => skuInputRef.current?.focus(), 20);
+    window.setTimeout(() => atributoInputRef.current?.focus(), 20);
   };
 
   const openEditForm = (variante: VarianteItem) => {
     const snap: FormSnapshot = {
-      sku: variante.sku,
       atributo: variante.atributo,
       precioMinorista: String(variante.precioMinorista),
       precioMayorista: String(variante.precioMayorista),
       activo: variante.activo,
     };
     setEditingVarianteId(variante.id);
-    setVarSku(snap.sku);
+    setEditingVarianteSku(variante.sku);
     setVarAtributo(snap.atributo);
     setVarPrecioMinorista(snap.precioMinorista);
     setVarPrecioMayorista(snap.precioMayorista);
@@ -217,18 +224,19 @@ export function VariantesModal({
     setFormError(null);
     setSuccessMessage(null);
     setShowForm(true);
-    window.setTimeout(() => skuInputRef.current?.focus(), 20);
+    window.setTimeout(() => atributoInputRef.current?.focus(), 20);
   };
 
   const resetFormAndReturnToList = () => {
     setEditingVarianteId(null);
-    setVarSku('');
+    setEditingVarianteSku(null);
     setVarAtributo('');
     setVarPrecioMinorista('');
     setVarPrecioMayorista('');
     setVarActivo(true);
     setInitialSnapshot(EMPTY_SNAPSHOT);
     setFormError(null);
+    setPendingDiscardAction(null);
     setShowForm(false);
     window.setTimeout(() => {
       if (newButtonRef.current) {
@@ -240,9 +248,23 @@ export function VariantesModal({
   };
 
   const handleBackToList = () => {
-    if (isSaving) return;
-    if (!confirmDiscardIfDirty()) return;
-    resetFormAndReturnToList();
+    requestGuardedExit({
+      isDirty: hasUnsavedChanges,
+      isBusy: isSaving,
+      hasPendingConfirmation: pendingDiscardAction !== null,
+      onProceed: resetFormAndReturnToList,
+      onPromptDiscard: () => setPendingDiscardAction('back'),
+    });
+  };
+
+  const handleConfirmDiscard = () => {
+    const action = pendingDiscardAction;
+    setPendingDiscardAction(null);
+    if (action === 'close') {
+      onClose();
+    } else if (action === 'back') {
+      resetFormAndReturnToList();
+    }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -252,53 +274,27 @@ export function VariantesModal({
     setFormError(null);
     setSuccessMessage(null);
 
-    const sku = varSku.trim();
-    if (sku.length < 2 || sku.length > 60 || !SKU_PATTERN.test(sku)) {
-      setFormError(
-        'El SKU es obligatorio (2 a 60 caracteres: letras, números, punto, guion, guion bajo o barra).'
-      );
-      return;
-    }
-
-    const minorista = Number(varPrecioMinorista);
-    const mayorista = Number(varPrecioMayorista);
-    if (!Number.isFinite(minorista) || minorista <= 0) {
-      setFormError('El precio minorista debe ser un monto mayor a 0.');
-      return;
-    }
-    if (!Number.isFinite(mayorista) || mayorista <= 0) {
-      setFormError('El precio mayorista debe ser un monto mayor a 0.');
-      return;
-    }
-    if (Number(mayorista.toFixed(2)) > Number(minorista.toFixed(2))) {
-      setFormError('El precio mayorista no puede ser superior al precio minorista.');
-      return;
-    }
-
-    const atributo = varAtributo.trim();
-    if (atributo.length > 120) {
-      setFormError('El atributo no puede superar 120 caracteres.');
+    const validation = validateVarianteFormFields(
+      {
+        atributo: varAtributo,
+        precioMinorista: varPrecioMinorista,
+        precioMayorista: varPrecioMayorista,
+      },
+      editingVarianteId !== null ? varActivo : true
+    );
+    if (validation.error || !validation.payload) {
+      setFormError(validation.error ?? 'Verifica los datos ingresados en el formulario.');
       return;
     }
 
     setIsSaving(true);
     try {
-      const payload = {
-        sku,
-        atributo: atributo || undefined,
-        precioMinorista: Number(minorista.toFixed(2)),
-        precioMayorista: Number(mayorista.toFixed(2)),
-        activo: editingVarianteId !== null ? varActivo : true,
-      };
-
       if (editingVarianteId !== null) {
-        const updated = await actualizarVariante(editingVarianteId, payload);
-        setSuccessMessage(`Variante ${updated.sku} actualizada correctamente (stock sin cambios).`);
+        const updated = await actualizarVariante(editingVarianteId, validation.payload);
+        setSuccessMessage(`Variante ${updated.sku} actualizada correctamente.`);
       } else {
-        const created = await crearVariante(producto.id, payload);
-        setSuccessMessage(
-          `Variante ${created.sku} (${created.atributo}) registrada con stock inicial en 0.`
-        );
+        const created = await crearVariante(producto.id, validation.payload);
+        setSuccessMessage(formatVarianteCreatedMessage(created.sku, created.atributo));
       }
 
       resetFormAndReturnToList();
@@ -335,18 +331,20 @@ export function VariantesModal({
         <header className="modal-header">
           <div className="modal-title-group">
             <div className="modal-meta-row">
-              <span className="pill pill-muted">{producto.categoriaNombre}</span>
+              <span className="pill pill-muted">
+                {producto.categoriaNombre} · {producto.categoriaPrefijoSku}
+              </span>
               <span className={modalHeaderBadge.className}>{modalHeaderBadge.text}</span>
               {producto.cantidadMinimaMayorista !== null ? (
                 <span className="pill pill-info">
-                  Mayorista desde {producto.cantidadMinimaMayorista} u.
+                  {formatMayoristaDesde(producto.cantidadMinimaMayorista)}
                 </span>
               ) : (
                 <span className="pill pill-muted">Solo minorista</span>
               )}
             </div>
             <h2 id="modal-variantes-titulo">{producto.nombre}</h2>
-            <p className="modal-subtitle">{modalHeaderSubtitle}</p>
+            {modalHeaderSubtitle && <p className="modal-subtitle">{modalHeaderSubtitle}</p>}
           </div>
 
           <div className="modal-header-actions">
@@ -412,38 +410,37 @@ export function VariantesModal({
               )}
 
               <form onSubmit={handleSubmit} className="login-form" noValidate>
-                <div className="modal-form-grid">
-                  <div className="field-group">
-                    <label htmlFor="modal-var-sku">SKU único</label>
-                    <input
-                      ref={skuInputRef}
-                      id="modal-var-sku"
-                      type="text"
-                      placeholder="Ej. VENT-16-BLA, ZAP-39-NEG o JUG-001"
-                      value={varSku}
-                      onChange={(e) => setVarSku(e.target.value)}
-                      disabled={isSaving}
-                      maxLength={60}
-                      required
-                    />
+                {editingVarianteId !== null && editingVarianteSku ? (
+                  <div className="sku-readonly-row">
+                    <span className="sku-readonly-label">SKU</span>
+                    <code>{editingVarianteSku}</code>
+                    <span className="sku-readonly-hint">SKU no editable</span>
                   </div>
+                ) : (
+                  <div className="sku-readonly-row">
+                    <span className="pill pill-info">
+                      {formatAutoSkuBadge(producto.categoriaPrefijoSku)}
+                    </span>
+                  </div>
+                )}
 
-                  <div className="field-group">
+                <div className="modal-form-grid">
+                  <div className="field-group field-span-full">
                     <label htmlFor="modal-var-atributo">
                       Opción / presentación (opcional para producto simple)
                     </label>
                     <input
+                      ref={atributoInputRef}
                       id="modal-var-atributo"
                       type="text"
-                      placeholder="Ej. 16 pulgadas / Blanco, Negro / Talla 39, 500 ml..."
+                      placeholder="Ej. 16 pulgadas / Blanco, Negro / Talla 41, Tono Nude 02..."
                       value={varAtributo}
                       onChange={(e) => setVarAtributo(e.target.value)}
                       disabled={isSaving}
                       maxLength={120}
                     />
                     <span className="field-hint">
-                      Si se deja vacío, se registrará automáticamente como «Estándar» (producto
-                      simple).
+                      Si se deja vacío, se registrará como «Estándar» (producto simple).
                     </span>
                   </div>
 
@@ -491,8 +488,7 @@ export function VariantesModal({
                 )}
 
                 <div className="readonly-stock-note">
-                  El stock inicial siempre inicia en <strong>0</strong> y no puede modificarse desde
-                  el catálogo.
+                  Stock inicial: <strong>0</strong> (se gestiona en Inventario).
                 </div>
 
                 <div className="action-row">
@@ -502,10 +498,8 @@ export function VariantesModal({
                         <span className="spinner" aria-hidden="true" />
                         <span>Guardando...</span>
                       </>
-                    ) : editingVarianteId !== null ? (
-                      'Guardar cambios'
                     ) : (
-                      'Guardar variante'
+                      'Guardar'
                     )}
                   </button>
                 </div>
@@ -529,7 +523,7 @@ export function VariantesModal({
                 <p className="empty-state">
                   <strong>Sin precio configurado.</strong> Este producto todavía no tiene variantes
                   registradas y no está listo para vender. Pulsa{' '}
-                  <strong>+ Agregar primera variante</strong> para definir su SKU y precios.
+                  <strong>+ Agregar primera variante</strong> para definir precios y presentación.
                 </p>
               ) : (
                 <div className="table-responsive">
@@ -601,6 +595,12 @@ export function VariantesModal({
           )}
         </div>
       </div>
+
+      <ConfirmDiscardChangesModal
+        isOpen={pendingDiscardAction !== null}
+        onKeepEditing={handleKeepEditing}
+        onConfirmDiscard={handleConfirmDiscard}
+      />
     </div>
   );
 }

@@ -22,7 +22,7 @@ export function validatePasswordForBCrypt(password: string): string | null {
     return `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres.`;
   }
   if (getUtf8ByteLength(password) > BCRYPT_MAX_UTF8_BYTES) {
-    return `La contraseña excede el límite máximo de ${BCRYPT_MAX_UTF8_BYTES} bytes UTF-8 soportado por BCrypt.`;
+    return 'La contraseña es demasiado larga. Usa una contraseña más corta (máximo 72 caracteres estándar).';
   }
   return null;
 }

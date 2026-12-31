@@ -72,12 +72,8 @@ export function DetalleSesionCajaCard({
             )}
           </div>
           <h2 id={`detalle-sesion-${sesion.id}`}>
-            {title ?? `Detalle de sesión de caja #${sesion.id}`}
+            {title ?? `Sesión de caja #${sesion.id}`}
           </h2>
-          <p className="panel-description">
-            Cifras verificadas desde PostgreSQL. Los montos de ventas provienen de una fuente
-            única de movimientos financieros sin doble contabilización.
-          </p>
         </div>
         {onClose && (
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
@@ -141,7 +137,7 @@ export function DetalleSesionCajaCard({
               {formatUsd(totalTarjetas)}{' '}
               <span className="cell-subtext-inline">
                 {isHistoricalNullTarjetas
-                  ? '(cierre histórico previo a V4)'
+                  ? '(sin desglose histórico)'
                   : `(${resumen.cantidadVentasTarjeta} ${
                       resumen.cantidadVentasTarjeta === 1 ? 'venta' : 'ventas'
                     })`}

@@ -1,4 +1,5 @@
 import { apiRequest } from './apiClient';
+import { buildVarianteRequestBody } from '../utils/catalogoSkuFlow';
 import type {
   CategoriaItem,
   CategoriaPayload,
@@ -85,7 +86,7 @@ export async function crearVariante(
 ): Promise<VarianteItem> {
   return apiRequest<VarianteItem>(`/productos/${productoId}/variantes`, {
     method: 'POST',
-    body: payload,
+    body: buildVarianteRequestBody(payload),
   });
 }
 
@@ -95,7 +96,7 @@ export async function actualizarVariante(
 ): Promise<VarianteItem> {
   return apiRequest<VarianteItem>(`/variantes/${id}`, {
     method: 'PUT',
-    body: payload,
+    body: buildVarianteRequestBody(payload),
   });
 }
 

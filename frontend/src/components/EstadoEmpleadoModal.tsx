@@ -156,9 +156,9 @@ export function EstadoEmpleadoModal({
                   <span>{isDeactivating ? 'Desactivando...' : 'Reactivando...'}</span>
                 </>
               ) : isDeactivating ? (
-                'Confirmar desactivación'
+                'Desactivar'
               ) : (
-                'Confirmar reactivación'
+                'Reactivar'
               )}
             </button>
             <button

@@ -10,11 +10,17 @@ import {
   CONSUMIDOR_FINAL_IDENTIFICACION,
   buscarClienteExactoPorIdentificacion,
   formatClienteError,
-  isIdentificacionFormatoValido,
   normalizeIdentificacion,
   registrarCliente,
   validateClienteInput,
 } from '../services/clienteService';
+import {
+  TIPOS_IDENTIFICACION_EC,
+  canLookupIdentificacionInBackend,
+  getTipoIdentificacionMeta,
+  validateIdentificacionFormatoNuevoCliente,
+  type TipoIdentificacionEc,
+} from '../utils/ecuadorIdentification';
 import {
   cotizarPlanSepare,
   crearPlanSepare,
@@ -48,6 +54,11 @@ import {
   formatUsd,
   isAtributoEstandar,
 } from '../utils/productPresentation';
+import {
+  formatArticulosResumen,
+  formatMayoristaDesde,
+  formatReferenciasYUnidades,
+} from '../utils/quantityFormat';
 
 type PlanSepareView = 'buscar' | 'nuevo' | 'detalle';
 
@@ -99,10 +110,7 @@ export function PlanSeparePage() {
   const [activeView, setActiveView] = useState<PlanSepareView>('buscar');
 
   // 1. Estado de caja en vivo (necesario para abonos; apartar y consultar funcionan incluso con caja cerrada)
-  const {
-    estadoActual: estadoCaja,
-    refreshNow: refreshCaja,
-  } = useMiCajaLive(5);
+  const { estadoActual: estadoCaja, refreshNow: refreshCaja } = useMiCajaLive(5);
   const cajaAbierta = Boolean(estadoCaja?.tieneCajaAbierta && estadoCaja.sesion);
   const cajaId = estadoCaja?.sesion?.id ?? null;
 
@@ -136,6 +144,19 @@ export function PlanSeparePage() {
       setSelectedPlan(match);
     }
   }, [planes, selectedPlan?.id]);
+
+  // Resumen rapido de estados visibles
+  const planCounts = useMemo(() => {
+    let activos = 0;
+    let pagados = 0;
+    let entregados = 0;
+    for (const p of planes) {
+      if (p.estado === 'ACTIVO') activos += 1;
+      else if (p.estado === 'PAGADO') pagados += 1;
+      else if (p.estado === 'ENTREGADO') entregados += 1;
+    }
+    return { activos, pagados, entregados };
+  }, [planes]);
 
   // 4. Catalogo activo en vivo para "Nuevo apartado"
   const [categorias, setCategorias] = useState<CategoriaItem[]>([]);
@@ -174,7 +195,8 @@ export function PlanSeparePage() {
     };
   }, []);
 
-  // 5. Estado de cliente registrado obligatorio para "Nuevo apartado"
+  // 5. Estado de cliente registrado obligatorio para "Nuevo apartado" (se conserva al cambiar de pestana)
+  const [tipoIdentificacion, setTipoIdentificacion] = useState<TipoIdentificacionEc>('CEDULA');
   const [identificacionInput, setIdentificacionInput] = useState('');
   const [clienteLookupStatus, setClienteLookupStatus] = useState<ClienteLookupStatus>('vacio');
   const [selectedCliente, setSelectedCliente] = useState<ClienteItem | null>(null);
@@ -206,7 +228,7 @@ export function PlanSeparePage() {
       return;
     }
 
-    if (!isIdentificacionFormatoValido(normalized)) {
+    if (!canLookupIdentificacionInBackend(normalized)) {
       setClienteLookupStatus('formato_invalido');
       setSelectedCliente(null);
       setClienteLookupError(null);
@@ -264,16 +286,38 @@ export function PlanSeparePage() {
     };
   }, [identificacionInput, navigate, selectedCliente]);
 
+  const tipoIdentificacionMeta = useMemo(
+    () => getTipoIdentificacionMeta(tipoIdentificacion),
+    [tipoIdentificacion]
+  );
+
+  const newClienteFormatCheck = useMemo(() => {
+    if (clienteLookupStatus !== 'no_encontrado' || selectedCliente !== null) {
+      return { valid: true, error: null as string | null, provinciaInfo: null as string | null };
+    }
+    return validateIdentificacionFormatoNuevoCliente(identificacionInput, tipoIdentificacion);
+  }, [clienteLookupStatus, identificacionInput, selectedCliente, tipoIdentificacion]);
+
   const newClienteValidation = useMemo(() => {
     if (clienteLookupStatus !== 'no_encontrado' || selectedCliente !== null) {
       return { error: null as string | null, payload: null as CrearClientePayload | null };
+    }
+    if (!newClienteFormatCheck.valid) {
+      return { error: newClienteFormatCheck.error, payload: null };
     }
     return validateClienteInput({
       identificacion: identificacionInput,
       nombreCompleto: newClienteNombre,
       telefono: newClienteTelefono,
     });
-  }, [clienteLookupStatus, identificacionInput, newClienteNombre, newClienteTelefono, selectedCliente]);
+  }, [
+    clienteLookupStatus,
+    identificacionInput,
+    newClienteFormatCheck,
+    newClienteNombre,
+    newClienteTelefono,
+    selectedCliente,
+  ]);
 
   // 6. Carrito de articulos a apartar y cotizacion en vivo contra POST /api/planes-separe/cotizar
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -329,12 +373,8 @@ export function PlanSeparePage() {
     [cart]
   );
 
-  const currentCartKey = useMemo(
-    () => buildCartItemsKey(cartItemsPayload),
-    [cartItemsPayload]
-  );
+  const currentCartKey = useMemo(() => buildCartItemsKey(cartItemsPayload), [cartItemsPayload]);
 
-  // Clave de precios/reglas vigentes en catalogo para las variantes del carrito (dispara re-cotizacion si el Gerente edita precios)
   const cartCatalogPricingKey = useMemo(() => {
     if (cart.length === 0) return '';
     return [...cart]
@@ -546,7 +586,7 @@ export function PlanSeparePage() {
       return;
     }
     if (!quoteReady || !quote) {
-      setCreateError('Espera a que se complete la cotización vigente del servidor antes de continuar.');
+      setCreateError('Espera a que se calcule el total antes de continuar.');
       return;
     }
     setShowCreateConfirmModal(true);
@@ -656,7 +696,7 @@ export function PlanSeparePage() {
 
       if (result.uncertainOutcome) {
         setUncertainCreateWarning(
-          'No se recibió confirmación definitiva del servidor al crear el apartado. Revisa «Buscar apartados» antes de intentar nuevamente (se mantiene la misma clave de protección para evitar duplicados).'
+          'No se recibió confirmación del servidor. Revisa «Buscar apartados» antes de reintentar para evitar duplicados.'
         );
         void Promise.all([refreshPlanes(), refreshProductos()]);
         return;
@@ -687,110 +727,135 @@ export function PlanSeparePage() {
     }
   };
 
+  const totalUnidadesCarrito = useMemo(
+    () => cart.reduce((acc, item) => acc + item.cantidad, 0),
+    [cart]
+  );
+
   return (
-    <div className="panel-page">
-      <div className="page-header-row">
-        <div className="page-header">
-          <span className="pill pill-cashier">Cajero · Plan Separe</span>
-          <h2>Plan Separe</h2>
-          <p className="welcome-subtitle">
-            Aparta mercancía con reserva real de stock, recibe abonos parciales en tu caja y
-            confirma la entrega únicamente cuando el pago esté completado.
-          </p>
+    <div className="panel-page ps-page-shell">
+      {/* Encabezado compacto del modulo + barra de pestanas principal */}
+      <section className="panel-card ps-header-card">
+        <div className="ps-header-top">
+          <div className="ps-header-title-row">
+            <h2>Plan Separe</h2>
+          </div>
+
+          <div className="ps-header-meta">
+            {cajaAbierta ? (
+              <span className="pill pill-success">Caja #{cajaId} abierta</span>
+            ) : (
+              <Link to="/cajero/mi-caja" className="pill pill-warning ps-link-pill">
+                Caja cerrada · Abrir para abonos
+              </Link>
+            )}
+            <span className="live-indicator" title="Actualización automática cada 5 segundos">
+              <span
+                className={`live-dot ${isRefreshingPlanes || isRefreshingProductos ? 'is-syncing' : ''}`}
+                aria-hidden="true"
+              />
+              <span>En vivo · {formatTime(planesUpdatedAt ?? productosUpdatedAt)}</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => void Promise.all([refreshPlanes(), refreshProductos(), refreshCaja()])}
+            >
+              Actualizar
+            </button>
+          </div>
         </div>
 
-        <div className="live-status-bar">
-          {cajaAbierta ? (
-            <span className="pill pill-success">Caja #{cajaId} abierta</span>
-          ) : (
-            <Link to="/cajero/mi-caja" className="pill pill-warning" style={{ textDecoration: 'none' }}>
-              Caja cerrada · Abrir para abonos
-            </Link>
-          )}
-          <span className="live-indicator" title="Actualización automática cada 5 segundos">
-            <span
-              className={`live-dot ${isRefreshingPlanes || isRefreshingProductos ? 'is-syncing' : ''}`}
-              aria-hidden="true"
-            />
-            <span>En vivo · {formatTime(planesUpdatedAt ?? productosUpdatedAt)}</span>
-          </span>
+        {/* Tres vistas principales consistentes */}
+        <div className="tab-bar ps-main-tabs" role="tablist" aria-label="Vistas de Plan Separe">
           <button
             type="button"
-            className="secondary-btn"
-            onClick={() => void Promise.all([refreshPlanes(), refreshProductos(), refreshCaja()])}
+            role="tab"
+            aria-selected={activeView === 'buscar'}
+            className={`tab-btn ${activeView === 'buscar' ? 'is-active' : ''}`}
+            onClick={() => setActiveView('buscar')}
           >
-            Actualizar
+            Buscar apartados ({planes.length})
           </button>
-        </div>
-      </div>
-
-      {/* Navegacion por secciones del modulo */}
-      <div className="ps-tabs-bar" role="tablist" aria-label="Secciones de Plan Separe">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeView === 'buscar'}
-          className={`ps-tab-btn ${activeView === 'buscar' ? 'is-active' : ''}`}
-          onClick={() => setActiveView('buscar')}
-        >
-          Buscar apartados ({planes.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeView === 'nuevo'}
-          className={`ps-tab-btn ${activeView === 'nuevo' ? 'is-active' : ''}`}
-          onClick={() => setActiveView('nuevo')}
-        >
-          + Nuevo apartado {cart.length > 0 ? `(${cart.length})` : ''}
-        </button>
-        {selectedPlan && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'nuevo'}
+            className={`tab-btn ${activeView === 'nuevo' ? 'is-active' : ''}`}
+            onClick={() => setActiveView('nuevo')}
+          >
+            Nuevo apartado
+            {cart.length > 0 && (
+              <span
+                className="ps-tab-count"
+                title={formatReferenciasYUnidades(cart.length, totalUnidadesCarrito)}
+              >
+                {totalUnidadesCarrito}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeView === 'detalle'}
-            className={`ps-tab-btn ${activeView === 'detalle' ? 'is-active' : ''}`}
+            className={`tab-btn ${activeView === 'detalle' ? 'is-active' : ''}`}
             onClick={() => setActiveView('detalle')}
           >
-            Detalle {selectedPlan.numeroComprobante} ({getEstadoPlanShortLabel(selectedPlan.estado)})
+            Detalle y abonos
           </button>
-        )}
-      </div>
+        </div>
+      </section>
 
       {/* =====================================================================
-          SECCION 1: BUSCAR APARTADOS EXISTENTES
+          VISTA 1: BUSCAR APARTADOS
          ===================================================================== */}
       {activeView === 'buscar' && (
-        <div className="panel-card">
-          <div className="card-header-row">
+        <section className="panel-card">
+          <div className="panel-header-row">
             <div>
-              <h3>Apartados registrados</h3>
-              <p className="card-subtitle">
-                Busca por identificación, nombre del cliente o comprobante <code>PS-...</code>.
-              </p>
+              <h3>Buscar apartados</h3>
             </div>
             <button
               type="button"
-              className="primary-btn"
+              className="btn btn-primary"
               onClick={() => {
                 setCreatedPlanReceipt(null);
                 setActiveView('nuevo');
               }}
             >
-              + Nuevo apartado
+              Nuevo apartado
             </button>
           </div>
 
-          <div className="filter-bar" style={{ marginTop: '0.85rem' }}>
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Buscar por cédula/RUC, nombre del cliente o PS-000001..."
-              value={searchPlanesQuery}
-              onChange={(e) => setSearchPlanesQuery(e.target.value)}
-              aria-label="Buscar apartados"
-            />
-            <div className="ps-filter-pills" role="group" aria-label="Filtrar por estado">
+          {/* Buscador prominente + filtros por estado */}
+          <div className="ps-search-toolbar">
+            <div className="ps-search-input-wrap">
+              <svg
+                className="ps-search-icon"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                type="search"
+                className="search-input ps-search-input-prominent"
+                placeholder="Nombre, identificación o comprobante"
+                value={searchPlanesQuery}
+                onChange={(e) => setSearchPlanesQuery(e.target.value)}
+                aria-label="Buscar apartados"
+              />
+            </div>
+
+            <div className="ps-filter-pills" role="group" aria-label="Filtrar apartados por estado">
               {(
                 [
                   { value: '', label: 'Todos' },
@@ -802,6 +867,7 @@ export function PlanSeparePage() {
                 <button
                   key={f.label}
                   type="button"
+                  aria-pressed={filterEstado === f.value}
                   className={`ps-filter-pill ${filterEstado === f.value ? 'is-selected' : ''}`}
                   onClick={() => setFilterEstado(f.value)}
                 >
@@ -811,91 +877,128 @@ export function PlanSeparePage() {
             </div>
           </div>
 
+          {/* Conteo compacto de resultados */}
+          {!isLoadingPlanes && planes.length > 0 && (
+            <div className="ps-status-strip">
+              <span className="ps-status-chip">
+                Activos: <strong>{planCounts.activos}</strong>
+              </span>
+              <span className="ps-status-chip is-ready">
+                Pagados (listos para entrega): <strong>{planCounts.pagados}</strong>
+              </span>
+              <span className="ps-status-chip">
+                Entregados: <strong>{planCounts.entregados}</strong>
+              </span>
+            </div>
+          )}
+
           {planesError && (
-            <div className="alert alert-error" role="alert" style={{ marginTop: '0.75rem' }}>
+            <div className="alert alert-error" role="alert">
               {planesError}
             </div>
           )}
 
           {isLoadingPlanes ? (
-            <p className="empty-state-inline" style={{ marginTop: '1rem' }}>
-              Cargando apartados...
-            </p>
+            <div className="empty-state">Cargando apartados...</div>
           ) : planes.length === 0 ? (
-            <p className="empty-state-inline" style={{ marginTop: '1rem' }}>
-              No se encontraron apartados con los criterios seleccionados.
-            </p>
+            <div className="empty-state ps-empty-box">
+              <p>
+                <strong>No hay apartados para los filtros actuales.</strong>
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setActiveView('nuevo')}
+              >
+                Nuevo apartado
+              </button>
+            </div>
           ) : (
-            <div className="table-scroll" style={{ marginTop: '0.85rem' }}>
+            <div className="table-responsive">
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Comprobante</th>
                     <th>Cliente</th>
                     <th>Fecha</th>
-                    <th>Total</th>
-                    <th>Abonado</th>
-                    <th>Saldo pendiente</th>
+                    <th className="text-right">Total</th>
+                    <th className="text-right">Abonado</th>
+                    <th className="text-right">Saldo pendiente</th>
                     <th>Estado</th>
-                    <th>Acción</th>
+                    <th className="text-right">Acción</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {planes.map((plan) => (
-                    <tr key={plan.id}>
-                      <td>
-                        <code>{plan.numeroComprobante}</code>
-                      </td>
-                      <td>
-                        <strong>{plan.clienteNombre}</strong>
-                        <div className="cell-subtext-inline">{plan.clienteIdentificacion}</div>
-                      </td>
-                      <td className="nowrap-cell">{formatDateTime(plan.fechaCreacion)}</td>
-                      <td>{formatUsd(plan.total)}</td>
-                      <td>{formatUsd(plan.totalAbonado)}</td>
-                      <td>
-                        <strong style={{ color: plan.saldoPendiente > 0 ? '#b45309' : '#166534' }}>
-                          {formatUsd(plan.saldoPendiente)}
-                        </strong>
-                      </td>
-                      <td>
-                        <span className={getEstadoPlanPillClass(plan.estado)}>
-                          {getEstadoPlanShortLabel(plan.estado)}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="secondary-btn"
-                          onClick={() => void handleOpenPlanDetail(plan)}
-                        >
-                          {plan.listoParaEntrega ? 'Ver / Entregar' : 'Ver detalle'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {planes.map((plan) => {
+                    const pct =
+                      plan.total > 0
+                        ? Math.min(100, Math.round((plan.totalAbonado / plan.total) * 100))
+                        : 0;
+                    return (
+                      <tr key={plan.id}>
+                        <td>
+                          <code>{plan.numeroComprobante}</code>
+                        </td>
+                        <td>
+                          <strong>{plan.clienteNombre}</strong>
+                          <div className="table-subtext">{plan.clienteIdentificacion}</div>
+                        </td>
+                        <td className="date-cell">{formatDateTime(plan.fechaCreacion)}</td>
+                        <td className="text-right">{formatUsd(plan.total)}</td>
+                        <td className="text-right">
+                          <div>{formatUsd(plan.totalAbonado)}</div>
+                          <div className="table-subtext">{pct}% pagado</div>
+                        </td>
+                        <td className="text-right">
+                          <strong
+                            className={plan.saldoPendiente > 0 ? 'ps-text-pending' : 'ps-text-paid'}
+                          >
+                            {formatUsd(plan.saldoPendiente)}
+                          </strong>
+                        </td>
+                        <td>
+                          <span className={getEstadoPlanPillClass(plan.estado)}>
+                            {getEstadoPlanShortLabel(plan.estado)}
+                          </span>
+                        </td>
+                        <td className="text-right">
+                          <button
+                            type="button"
+                            className={
+                              plan.listoParaEntrega
+                                ? 'btn btn-primary btn-sm'
+                                : 'btn btn-outline btn-sm'
+                            }
+                            onClick={() => void handleOpenPlanDetail(plan)}
+                          >
+                            {plan.listoParaEntrega ? 'Ver / Entregar' : 'Ver detalle'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* =====================================================================
-          SECCION 2: NUEVO APARTADO
+          VISTA 2: NUEVO APARTADO (2 columnas en escritorio, 1 en movil)
          ===================================================================== */}
       {activeView === 'nuevo' && (
         <div className="ps-new-stack">
           {/* Comprobante de apartado recien creado */}
           {createdPlanReceipt && (
-            <div className="panel-card ps-created-receipt">
-              <div className="card-header-row">
+            <section className="panel-card ps-created-receipt">
+              <div className="panel-header-row">
                 <div>
                   <span className="pill pill-warning">Apartado creado · ACTIVO</span>
-                  <h3 style={{ marginTop: '0.45rem' }}>
+                  <h3 className="ps-receipt-title">
                     Plan Separe {createdPlanReceipt.numeroComprobante} registrado
                   </h3>
-                  <p className="card-subtitle">
+                  <p className="panel-description">
                     Comprobante interno de reserva (no es factura electrónica SRI). La mercancía
                     quedó <strong>reservada</strong> en inventario.{' '}
                     <strong>Todavía no se ha cobrado ningún pago.</strong>
@@ -904,7 +1007,7 @@ export function PlanSeparePage() {
                 <div className="action-row">
                   <button
                     type="button"
-                    className="primary-btn"
+                    className="btn btn-primary"
                     onClick={() => {
                       const created = createdPlanReceipt;
                       setCreatedPlanReceipt(null);
@@ -915,7 +1018,7 @@ export function PlanSeparePage() {
                   </button>
                   <button
                     type="button"
-                    className="secondary-btn"
+                    className="btn btn-outline"
                     onClick={() => setCreatedPlanReceipt(null)}
                   >
                     Crear otro apartado
@@ -923,29 +1026,29 @@ export function PlanSeparePage() {
                 </div>
               </div>
 
-              <dl className="caja-detail-grid" style={{ marginTop: '0.75rem' }}>
-                <div className="caja-detail-item">
-                  <dt>Cliente</dt>
-                  <dd>{createdPlanReceipt.clienteNombre}</dd>
-                  <span className="cell-subtext-inline">{createdPlanReceipt.clienteIdentificacion}</span>
+              <div className="ps-kpi-row">
+                <div className="ps-mini-kpi">
+                  <span className="ps-mini-kpi-label">Cliente</span>
+                  <strong>{createdPlanReceipt.clienteNombre}</strong>
+                  <span className="table-subtext">{createdPlanReceipt.clienteIdentificacion}</span>
                 </div>
-                <div className="caja-detail-item">
-                  <dt>Total del apartado</dt>
-                  <dd>{formatUsd(createdPlanReceipt.total)}</dd>
+                <div className="ps-mini-kpi">
+                  <span className="ps-mini-kpi-label">Total acordado</span>
+                  <strong>{formatUsd(createdPlanReceipt.total)}</strong>
                 </div>
-                <div className="caja-detail-item">
-                  <dt>Total abonado</dt>
-                  <dd>{formatUsd(createdPlanReceipt.totalAbonado)}</dd>
+                <div className="ps-mini-kpi">
+                  <span className="ps-mini-kpi-label">Abonado</span>
+                  <strong>{formatUsd(createdPlanReceipt.totalAbonado)}</strong>
                 </div>
-                <div className="caja-detail-item">
-                  <dt>Saldo pendiente</dt>
-                  <dd style={{ color: '#b45309' }}>
+                <div className="ps-mini-kpi">
+                  <span className="ps-mini-kpi-label">Saldo pendiente</span>
+                  <strong className="ps-text-pending">
                     {formatUsd(createdPlanReceipt.saldoPendiente)}
-                  </dd>
+                  </strong>
                 </div>
-              </dl>
+              </div>
 
-              <ul className="ps-delivery-items-list" style={{ marginTop: '0.75rem' }}>
+              <ul className="ps-delivery-items-list">
                 {createdPlanReceipt.detalles.map((d) => (
                   <li key={d.id}>
                     {d.cantidad} × <strong>{d.productoNombre}</strong>
@@ -954,69 +1057,68 @@ export function PlanSeparePage() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </section>
           )}
 
-          <div className="pos-grid">
-            {/* Columna izquierda: catalogo de productos */}
-            <div className="panel-card">
-              <div className="card-header-row">
-                <div>
-                  <h3>1. Seleccionar artículos a apartar</h3>
-                  <p className="card-subtitle">
-                    Solo se permiten cantidades dentro del stock disponible actual.
-                  </p>
-                </div>
+          <div className="ps-create-layout">
+            {/* Columna izquierda: Catalogo de productos */}
+            <section className="panel-card ps-catalog-panel">
+              <div className="panel-header-row">
+                <h3>Catálogo</h3>
+                <span className="pill pill-muted">
+                  {productosFiltrados.length}{' '}
+                  {productosFiltrados.length === 1 ? 'producto' : 'productos'}
+                </span>
               </div>
 
-              <div className="filter-bar" style={{ marginTop: '0.75rem' }}>
+              <div className="ps-catalog-filters">
                 <input
                   type="search"
                   className="search-input"
-                  placeholder="Buscar por nombre, SKU, categoría o variante..."
+                  placeholder="Nombre, SKU o categoría"
                   value={catalogSearch}
                   onChange={(e) => setCatalogSearch(e.target.value)}
                   aria-label="Buscar productos para apartar"
                 />
-                <select
-                  className="filter-select-compact"
-                  value={catalogCategoriaId}
-                  onChange={(e) => setCatalogCategoriaId(e.target.value)}
-                  aria-label="Filtrar por categoría"
-                >
-                  <option value="">Todas las categorías</option>
-                  {categorias.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.nombre}
-                    </option>
-                  ))}
-                </select>
-                <label className="checkbox-inline">
-                  <input
-                    type="checkbox"
-                    checked={soloConStock}
-                    onChange={(e) => setSoloConStock(e.target.checked)}
-                  />
-                  <span>Solo con disponible</span>
-                </label>
+                <div className="ps-catalog-filters-row">
+                  <select
+                    className="select-input ps-category-select"
+                    value={catalogCategoriaId}
+                    onChange={(e) => setCatalogCategoriaId(e.target.value)}
+                    aria-label="Filtrar por categoría"
+                  >
+                    <option value="">Todas las categorías</option>
+                    {categorias.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nombre}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="ps-check-inline">
+                    <input
+                      type="checkbox"
+                      checked={soloConStock}
+                      onChange={(e) => setSoloConStock(e.target.checked)}
+                    />
+                    <span>Solo con disponible</span>
+                  </label>
+                </div>
               </div>
 
               {productosError && (
-                <div className="alert alert-error" role="alert" style={{ marginTop: '0.75rem' }}>
+                <div className="alert alert-error" role="alert">
                   {productosError}
                 </div>
               )}
 
               {isLoadingProductos ? (
-                <p className="empty-state-inline" style={{ marginTop: '0.75rem' }}>
-                  Cargando catálogo...
-                </p>
+                <div className="empty-state">Cargando catálogo...</div>
               ) : productosFiltrados.length === 0 ? (
-                <p className="empty-state-inline" style={{ marginTop: '0.75rem' }}>
+                <div className="empty-state">
                   No hay productos disponibles con el filtro actual.
-                </p>
+                </div>
               ) : (
-                <div className="pos-product-list" style={{ marginTop: '0.75rem' }}>
+                <div className="ps-product-list">
                   {productosFiltrados.map((prod) => {
                     const activas = prod.variantes.filter((v) => v.activo);
                     const presentation = classifyProduct(activas);
@@ -1029,38 +1131,41 @@ export function PlanSeparePage() {
                       (activas.length === 1 ? activas[0] : null);
 
                     return (
-                      <div key={prod.id} className="pos-product-card">
-                        <div className="pos-product-head">
-                          <div>
-                            <strong>{prod.nombre}</strong>
-                            <div className="cell-subtext-inline">
+                      <article key={prod.id} className="ps-product-card">
+                        <div className="ps-product-head">
+                          <div className="ps-product-title-block">
+                            <strong className="ps-product-name">{prod.nombre}</strong>
+                            <div className="table-subtext">
                               {prod.categoriaNombre}
                               {prod.cantidadMinimaMayorista !== null
-                                ? ` · Mayorista desde ${prod.cantidadMinimaMayorista} u.`
-                                : ' · Solo minorista'}
+                                ? ` · ${formatMayoristaDesde(prod.cantidadMinimaMayorista)}`
+                                : ' · Tarifa minorista'}
                             </div>
                           </div>
-                          <div className="pos-product-price">
+                          <div className="ps-product-price">
                             {chosenVar ? (
                               <>
-                                <strong>{formatUsd(chosenVar.precioMinorista)}</strong>
+                                <strong className="ps-price-main">
+                                  {formatUsd(chosenVar.precioMinorista)}
+                                </strong>
                                 {prod.cantidadMinimaMayorista !== null && (
-                                  <span className="cell-subtext-inline">
+                                  <span className="table-subtext">
                                     May: {formatUsd(chosenVar.precioMayorista)}
                                   </span>
                                 )}
                               </>
                             ) : (
-                              <strong>{formatPriceRange(activas.map((v) => v.precioMinorista))}</strong>
+                              <strong className="ps-price-main">
+                                {formatPriceRange(activas.map((v) => v.precioMinorista))}
+                              </strong>
                             )}
                           </div>
                         </div>
 
                         {!isSimple && activas.length > 1 && (
-                          <div style={{ marginTop: '0.45rem' }}>
+                          <div className="ps-variant-select-wrap">
                             <select
-                              className="filter-select-compact"
-                              style={{ width: '100%' }}
+                              className="select-input"
                               value={chosenId}
                               onChange={(e) =>
                                 setSelectedVarianteByProduct((prev) => ({
@@ -1082,10 +1187,10 @@ export function PlanSeparePage() {
                           </div>
                         )}
 
-                        <div className="pos-product-foot" style={{ marginTop: '0.5rem' }}>
+                        <div className="ps-product-foot">
                           {chosenVar ? (
                             <>
-                              <span className="cell-subtext-inline">
+                              <span className="table-subtext">
                                 <code>{chosenVar.sku}</code> · Disponible:{' '}
                                 <strong>{chosenVar.stockDisponible}</strong>
                                 {chosenVar.stockReservado > 0
@@ -1094,7 +1199,7 @@ export function PlanSeparePage() {
                               </span>
                               <button
                                 type="button"
-                                className="secondary-btn"
+                                className="btn btn-outline btn-sm"
                                 onClick={() => handleAddToCart(chosenVar, prod.nombre)}
                                 disabled={chosenVar.stockDisponible <= 0}
                               >
@@ -1102,84 +1207,114 @@ export function PlanSeparePage() {
                               </button>
                             </>
                           ) : (
-                            <span className="cell-subtext-inline">
+                            <span className="table-subtext">
                               Elige una variante para ver stock y apartar
                             </span>
                           )}
                         </div>
-                      </div>
+                      </article>
                     );
                   })}
                 </div>
               )}
-            </div>
+            </section>
 
-            {/* Columna derecha: cliente obligatorio + resumen cotizado + observacion */}
-            <div className="panel-card">
-              <h3>2. Cliente y resumen del apartado</h3>
-              <p className="card-subtitle">
-                El Plan Separe exige un cliente registrado (no admite Consumidor Final).
-              </p>
+            {/* Columna derecha: Panel de cliente y resumen claramente diferenciado */}
+            <aside className="panel-card ps-summary-panel" aria-label="Cliente y resumen">
+              <div className="ps-summary-header">
+                <h3>Cliente y resumen</h3>
+              </div>
 
-              {/* Bloque Cliente registrado */}
-              <div className="buyer-lookup-box" style={{ marginTop: '0.75rem' }}>
-                <div className="form-group">
-                  <label htmlFor="ps-cliente-id">Identificación del cliente (Cédula / RUC / Pasaporte) *</label>
-                  <input
-                    id="ps-cliente-id"
-                    type="text"
-                    value={identificacionInput}
-                    onChange={(e) => {
-                      setIdentificacionInput(e.target.value);
-                      setCreateError(null);
-                    }}
-                    placeholder="Ej. 0801234567"
-                    maxLength={20}
-                    disabled={isCreatingPlan}
-                  />
+              {/* Bloque Cliente registrado con selector compacto de identificacion ecuatoriana */}
+              <div className="ps-client-section">
+                <div className="ps-id-field-grid">
+                  <div className="form-group">
+                    <label htmlFor="ps-tipo-id">Tipo *</label>
+                    <select
+                      id="ps-tipo-id"
+                      className="select-input"
+                      value={tipoIdentificacion}
+                      onChange={(e) => {
+                        setTipoIdentificacion(e.target.value as TipoIdentificacionEc);
+                        setCreateError(null);
+                      }}
+                      disabled={isCreatingPlan}
+                    >
+                      {TIPOS_IDENTIFICACION_EC.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="ps-cliente-id">Identificación *</label>
+                    <input
+                      id="ps-cliente-id"
+                      type="text"
+                      inputMode={tipoIdentificacionMeta.inputMode}
+                      value={identificacionInput}
+                      onChange={(e) => {
+                        setIdentificacionInput(e.target.value);
+                        setCreateError(null);
+                      }}
+                      placeholder={tipoIdentificacionMeta.placeholder}
+                      maxLength={tipoIdentificacionMeta.maxLength}
+                      disabled={isCreatingPlan}
+                      autoComplete="off"
+                    />
+                  </div>
                 </div>
 
-                {clienteLookupStatus === 'vacio' && (
-                  <p className="field-hint">
-                    Ingresa la identificación del cliente para buscarlo automáticamente o registrarlo.
-                  </p>
+                {(clienteLookupStatus === 'vacio' || clienteLookupStatus === 'no_encontrado') && (
+                  <p className="field-hint">{tipoIdentificacionMeta.helperText}</p>
                 )}
 
                 {clienteLookupStatus === 'consumidor_final_prohibido' && (
-                  <div className="alert alert-error" role="alert">
-                    El Plan Separe <strong>no permite Consumidor Final</strong>. Ingresa la cédula,
-                    RUC o pasaporte real del cliente.
+                  <div className="alert alert-error ps-compact-alert" role="alert">
+                    Plan Separe no admite Consumidor Final. Ingresa la identificación del cliente.
                   </div>
                 )}
 
                 {clienteLookupStatus === 'formato_invalido' && (
-                  <p className="field-hint" style={{ color: '#b45309' }}>
-                    Ingresa entre 5 y 20 caracteres alfanuméricos o guiones (sin espacios).
+                  <p className="field-hint ps-text-pending">
+                    Ingresa al menos 5 caracteres alfanuméricos o guiones sin espacios.
                   </p>
                 )}
 
                 {clienteLookupStatus === 'buscando' && (
-                  <p className="field-hint">Buscando cliente registrado...</p>
+                  <p className="field-hint">Buscando cliente...</p>
                 )}
 
                 {clienteLookupStatus === 'encontrado' && selectedCliente && (
-                  <div className="alert alert-success" role="status">
-                    <strong>Cliente encontrado:</strong> {selectedCliente.nombreCompleto} (
+                  <div className="alert alert-success ps-compact-alert" role="status">
+                    <strong>{selectedCliente.nombreCompleto}</strong> (
                     {selectedCliente.identificacion})
-                    {selectedCliente.telefono ? ` · Tel: ${selectedCliente.telefono}` : ''}
+                    {selectedCliente.telefono ? ` · ${selectedCliente.telefono}` : ''}
                   </div>
                 )}
 
                 {clienteLookupStatus === 'no_encontrado' && (
                   <div className="ps-quick-client-box">
                     <p className="field-hint">
-                      <strong>Cliente no registrado.</strong> Completa sus datos para registrarlo
-                      automáticamente al crear el apartado:
+                      <strong>Cliente nuevo.</strong> Se registrará al crear el apartado:
                     </p>
+                    {!newClienteFormatCheck.valid && newClienteFormatCheck.error && (
+                      <div className="alert alert-warning ps-compact-alert" role="alert">
+                        {newClienteFormatCheck.error}
+                      </div>
+                    )}
+                    {newClienteFormatCheck.valid && newClienteFormatCheck.provinciaInfo && (
+                      <p className="field-hint ps-text-paid">
+                        Prefijo {normalizeIdentificacion(identificacionInput).slice(0, 2)} ·{' '}
+                        {newClienteFormatCheck.provinciaInfo}
+                      </p>
+                    )}
                     {clienteLimiteAlcanzado && (
-                      <div className="alert alert-warning" role="alert">
-                        La búsqueda alcanzó el límite de resultados; verifica en el módulo Clientes si
-                        ya existe antes de crearlo.
+                      <div className="alert alert-warning ps-compact-alert" role="alert">
+                        La búsqueda alcanzó el límite de resultados; verifica en el módulo Clientes
+                        si ya existe antes de crearlo.
                       </div>
                     )}
                     <div className="form-group">
@@ -1206,30 +1341,47 @@ export function PlanSeparePage() {
                         disabled={isCreatingPlan}
                       />
                     </div>
-                    {newClienteValidation.error && newClienteNombre.length > 0 && (
-                      <p className="field-hint" style={{ color: '#b91c1c' }}>
-                        {newClienteValidation.error}
-                      </p>
-                    )}
+                    {newClienteFormatCheck.valid &&
+                      newClienteValidation.error &&
+                      newClienteNombre.length > 0 && (
+                        <p className="field-hint text-danger">{newClienteValidation.error}</p>
+                      )}
                   </div>
                 )}
 
                 {clienteLookupStatus === 'error' && clienteLookupError && (
-                  <div className="alert alert-error" role="alert">
+                  <div className="alert alert-error ps-compact-alert" role="alert">
                     {clienteLookupError}
                   </div>
                 )}
               </div>
 
-              {/* Articulos en el apartado */}
-              <div style={{ marginTop: '1rem' }}>
-                <h4>Artículos seleccionados ({cart.length})</h4>
+              {/* Articulos seleccionados */}
+              <div className="ps-cart-section">
+                <div className="ps-section-subhead">
+                  <h4>{formatArticulosResumen(cart.length, totalUnidadesCarrito)}</h4>
+                  {cart.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => {
+                        setCart([]);
+                        setCreateError(null);
+                        setPriceChangeNotice(null);
+                      }}
+                      disabled={isCreatingPlan}
+                    >
+                      Vaciar
+                    </button>
+                  )}
+                </div>
+
                 {cart.length === 0 ? (
-                  <p className="empty-state-inline" style={{ marginTop: '0.5rem' }}>
-                    Agrega artículos desde el catálogo de la izquierda para cotizar el apartado.
-                  </p>
+                  <div className="empty-state ps-empty-compact">
+                    Agrega artículos desde el catálogo para cotizar el apartado.
+                  </div>
                 ) : (
-                  <div className="cart-list" style={{ marginTop: '0.5rem' }}>
+                  <div className="ps-cart-list">
                     {cart.map((entry) => {
                       const live = varianteById.get(entry.varianteId);
                       const lineQuote = quoteLineByVariante.get(entry.varianteId);
@@ -1238,18 +1390,18 @@ export function PlanSeparePage() {
                       return (
                         <div
                           key={entry.varianteId}
-                          className={`cart-item-row ${exceeds ? 'cart-item-error' : ''}`}
+                          className={`ps-cart-item ${exceeds ? 'is-error' : ''}`}
                         >
-                          <div className="cart-item-info">
+                          <div className="ps-cart-item-info">
                             <strong>{live?.productoNombre ?? entry.fallbackProductoNombre}</strong>
-                            <div className="cell-subtext-inline">
+                            <div className="table-subtext">
                               <code>{live?.variante.sku ?? entry.fallbackSku}</code>
                               {!isAtributoEstandar(live?.variante.atributo ?? entry.fallbackAtributo)
                                 ? ` · ${live?.variante.atributo ?? entry.fallbackAtributo}`
                                 : ''}
                             </div>
                             {lineQuote ? (
-                              <div className="cell-subtext-inline" style={{ marginTop: '0.2rem' }}>
+                              <div className="ps-cart-item-price">
                                 <span
                                   className={
                                     lineQuote.tarifaAplicada === 'MAYORISTA'
@@ -1258,31 +1410,32 @@ export function PlanSeparePage() {
                                   }
                                 >
                                   {lineQuote.tarifaAplicada}
-                                </span>{' '}
-                                {formatUsd(lineQuote.precioUnitario)} c/u · Subtotal:{' '}
-                                <strong>{formatUsd(lineQuote.subtotal)}</strong>
+                                </span>
+                                <span>
+                                  {formatUsd(lineQuote.precioUnitario)} c/u ·{' '}
+                                  <strong>{formatUsd(lineQuote.subtotal)}</strong>
+                                </span>
                                 {lineQuote.ahorroMayorista > 0 && (
-                                  <span style={{ color: '#166534', fontWeight: 600 }}>
-                                    {' '}
-                                    (Ahorro {formatUsd(lineQuote.ahorroMayorista)})
+                                  <span className="ps-text-paid">
+                                    (−{formatUsd(lineQuote.ahorroMayorista)})
                                   </span>
                                 )}
                               </div>
                             ) : (
-                              <div className="cell-subtext-inline">Cotizando con el servidor...</div>
+                              <div className="table-subtext">Calculando...</div>
                             )}
                             {exceeds && (
-                              <div className="cart-item-warning">
+                              <div className="table-subtext text-danger">
                                 Supera disponible actual ({maxDisp})
                               </div>
                             )}
                           </div>
 
-                          <div className="cart-item-controls">
-                            <div className="qty-stepper">
+                          <div className="ps-cart-item-actions">
+                            <div className="ps-qty-stepper">
                               <button
                                 type="button"
-                                className="secondary-btn"
+                                className="btn btn-outline btn-sm ps-qty-btn"
                                 onClick={() => handleUpdateQty(entry.varianteId, entry.cantidad - 1)}
                                 disabled={isCreatingPlan}
                                 aria-label="Disminuir cantidad"
@@ -1291,7 +1444,7 @@ export function PlanSeparePage() {
                               </button>
                               <input
                                 type="number"
-                                className="qty-input"
+                                className="ps-qty-input"
                                 min={1}
                                 max={Math.max(1, maxDisp)}
                                 value={entry.cantidad}
@@ -1306,7 +1459,7 @@ export function PlanSeparePage() {
                               />
                               <button
                                 type="button"
-                                className="secondary-btn"
+                                className="btn btn-outline btn-sm ps-qty-btn"
                                 onClick={() => handleUpdateQty(entry.varianteId, entry.cantidad + 1)}
                                 disabled={isCreatingPlan || entry.cantidad >= maxDisp}
                                 aria-label="Aumentar cantidad"
@@ -1316,7 +1469,7 @@ export function PlanSeparePage() {
                             </div>
                             <button
                               type="button"
-                              className="secondary-btn"
+                              className="btn btn-outline btn-sm"
                               onClick={() => handleUpdateQty(entry.varianteId, 0)}
                               disabled={isCreatingPlan}
                             >
@@ -1330,19 +1483,18 @@ export function PlanSeparePage() {
                 )}
               </div>
 
-              {/* Resumen financiero cotizado */}
+              {/* Resumen financiero cotizado por el servidor */}
               {cart.length > 0 && (
-                <div className="ps-quote-summary" style={{ marginTop: '0.85rem' }}>
+                <div className="ps-quote-summary">
                   {isQuoting && (
-                    <p className="field-hint">Calculando cotización vigente en el servidor...</p>
+                    <p className="field-hint">Calculando total...</p>
                   )}
                   {quoteError && (
                     <div className="alert alert-error" role="alert">
-                      {quoteError}{' '}
+                      <div>{quoteError}</div>
                       <button
                         type="button"
-                        className="secondary-btn"
-                        style={{ marginLeft: '0.5rem' }}
+                        className="btn btn-outline btn-sm"
                         onClick={() => void fetchLiveQuote(cartItemsPayload, currentCartKey)}
                       >
                         Reintentar cotización
@@ -1352,40 +1504,49 @@ export function PlanSeparePage() {
                   {quoteReady && quote && (
                     <div className="ps-totals-card">
                       {quote.contieneTarifaMayorista && quote.ahorroMayoristaTotal > 0 && (
-                        <div className="diff-preview-row" style={{ color: '#166534' }}>
-                          <span>Precio minorista referencial: {formatUsd(quote.totalMinorista)}</span>
-                          <strong>Ahorro mayorista: −{formatUsd(quote.ahorroMayoristaTotal)}</strong>
+                        <div className="ps-totals-row ps-text-paid">
+                          <span>Minorista referencial: {formatUsd(quote.totalMinorista)}</span>
+                          <strong>Ahorro: −{formatUsd(quote.ahorroMayoristaTotal)}</strong>
                         </div>
                       )}
-                      <div className="diff-preview-row" style={{ fontSize: '1.1rem' }}>
-                        <strong>Total del apartado (servidor):</strong>
+                      <div className="ps-totals-row ps-totals-grand">
+                        <span>Total del apartado</span>
                         <strong>{formatUsd(quote.total)}</strong>
                       </div>
-                      <span className="field-hint">
-                        Al crear el apartado se reserva el stock sin cobrar dinero todavía. El primer
-                        abono se registra en el paso siguiente.
-                      </span>
+                      <p className="field-hint">
+                        Reserva stock sin cobrar todavía. La mercancía{' '}
+                        <strong>no se entrega antes de completar el pago</strong>.
+                      </p>
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Observacion opcional */}
-              <div className="form-group" style={{ marginTop: '0.85rem' }}>
-                <label htmlFor="ps-observacion">Observación (opcional)</label>
-                <textarea
-                  id="ps-observacion"
-                  rows={2}
-                  maxLength={500}
-                  value={observacionInput}
-                  onChange={(e) => setObservacionInput(e.target.value)}
-                  placeholder="Ej. Cliente retira el fin de semana tras completar pagos"
-                  disabled={isCreatingPlan}
-                />
-              </div>
+              {/* Observacion opcional plegable para reducir scroll (mantiene el valor sin guardar) */}
+              <details
+                className="ps-collapsible-note"
+                open={observacionInput.trim().length > 0}
+              >
+                <summary>
+                  Observación opcional
+                  {observacionInput.trim().length > 0 ? ' (con texto)' : ''}
+                </summary>
+                <div className="form-group ps-collapsible-body">
+                  <label htmlFor="ps-observacion">Nota interna del apartado</label>
+                  <textarea
+                    id="ps-observacion"
+                    rows={2}
+                    maxLength={500}
+                    value={observacionInput}
+                    onChange={(e) => setObservacionInput(e.target.value)}
+                    placeholder="Ej. Cliente retira el fin de semana tras completar pagos"
+                    disabled={isCreatingPlan}
+                  />
+                </div>
+              </details>
 
               {priceChangeNotice && (
-                <div className="alert alert-warning" role="alert" style={{ marginTop: '0.75rem' }}>
+                <div className="alert alert-warning" role="alert">
                   <strong>Precios o regla mayorista actualizados:</strong>{' '}
                   {priceChangeNotice.message}
                   <div>
@@ -1403,86 +1564,108 @@ export function PlanSeparePage() {
               )}
 
               {uncertainCreateWarning && (
-                <div className="alert alert-warning" role="alert" style={{ marginTop: '0.75rem' }}>
-                  <strong>Resultado incierto:</strong> {uncertainCreateWarning}{' '}
-                  <button
-                    type="button"
-                    className="secondary-btn"
-                    style={{ marginLeft: '0.4rem' }}
-                    onClick={() => setActiveView('buscar')}
-                  >
-                    Ver apartados registrados
-                  </button>
+                <div className="alert alert-warning" role="alert">
+                  <strong>Resultado incierto:</strong> {uncertainCreateWarning}
+                  <div className="ps-inline-alert-action">
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => setActiveView('buscar')}
+                    >
+                      Ver apartados registrados
+                    </button>
+                  </div>
                 </div>
               )}
 
               {(createError || stockViolationInCart) && (
-                <div className="alert alert-error" role="alert" style={{ marginTop: '0.75rem' }}>
+                <div className="alert alert-error" role="alert">
                   {createError ?? stockViolationInCart}
                 </div>
               )}
 
-              <div className="action-row" style={{ marginTop: '0.85rem' }}>
-                <button
-                  type="button"
-                  className="primary-btn"
-                  onClick={handleOpenCreateConfirm}
-                  disabled={!canOpenCreateConfirm}
-                >
-                  Revisar y crear apartado
-                </button>
-                {cart.length > 0 && (
-                  <button
-                    type="button"
-                    className="secondary-btn"
-                    onClick={() => {
-                      setCart([]);
-                      setCreateError(null);
-                      setPriceChangeNotice(null);
-                    }}
-                    disabled={isCreatingPlan}
-                  >
-                    Vaciar selección
-                  </button>
-                )}
-              </div>
-            </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-full ps-submit-cta"
+                onClick={handleOpenCreateConfirm}
+                disabled={!canOpenCreateConfirm}
+              >
+                Crear apartado
+              </button>
+            </aside>
           </div>
         </div>
       )}
 
       {/* =====================================================================
-          SECCION 3 y 4: DETALLE, ABONOS Y ENTREGA DE MERCANCIA
+          VISTA 3: DETALLE Y ABONOS
          ===================================================================== */}
-      {activeView === 'detalle' && selectedPlan && (
+      {activeView === 'detalle' && (
         <>
-          {isLoadingSelectedPlan && (
-            <p className="field-hint">Sincronizando detalle más reciente del apartado...</p>
+          {selectedPlan ? (
+            <>
+              {isLoadingSelectedPlan && (
+                <p className="field-hint">Actualizando detalle...</p>
+              )}
+              <PlanSepareDetallePanel
+                plan={selectedPlan}
+                cajaAbierta={cajaAbierta}
+                cajaId={cajaId}
+                onPlanUpdated={(updated) => setSelectedPlan(updated)}
+                onAfterAbono={() => {
+                  void Promise.all([refreshPlanes(), refreshCaja()]);
+                }}
+                onAfterEntrega={() => {
+                  void Promise.all([refreshPlanes(), refreshProductos()]);
+                }}
+                onBackToList={() => setActiveView('buscar')}
+              />
+            </>
+          ) : (
+            <section className="panel-card">
+              <div className="empty-state ps-empty-box">
+                <p>
+                  <strong>Selecciona un apartado para ver su detalle y abonos.</strong>
+                </p>
+                <div className="action-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setActiveView('buscar')}
+                  >
+                    Buscar apartados
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setActiveView('nuevo')}
+                  >
+                    Nuevo apartado
+                  </button>
+                </div>
+              </div>
+            </section>
           )}
-          <PlanSepareDetallePanel
-            plan={selectedPlan}
-            cajaAbierta={cajaAbierta}
-            cajaId={cajaId}
-            onPlanUpdated={(updated) => setSelectedPlan(updated)}
-            onAfterAbono={() => {
-              void Promise.all([refreshPlanes(), refreshCaja()]);
-            }}
-            onAfterEntrega={() => {
-              void Promise.all([refreshPlanes(), refreshProductos()]);
-            }}
-            onBackToList={() => setActiveView('buscar')}
-          />
         </>
       )}
 
       {/* Modal de confirmacion explicita antes de crear Plan Separe */}
       {showCreateConfirmModal && quoteReady && quote && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ps-create-confirm-title">
-          <div className="modal-card modal-card-sm">
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ps-create-confirm-title"
+          onClick={() => !isCreatingPlan && setShowCreateConfirmModal(false)}
+        >
+          <div
+            className="modal-dialog ps-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
-              <div>
-                <h3 id="ps-create-confirm-title">Confirmar creación de Plan Separe</h3>
-                <p className="card-subtitle">
+              <div className="modal-title-group">
+                <h2 id="ps-create-confirm-title">Confirmar creación de Plan Separe</h2>
+                <p className="modal-subtitle">
                   Verifica el cliente, los artículos y el total cotizado antes de reservar el stock.
                 </p>
               </div>
@@ -1497,63 +1680,71 @@ export function PlanSeparePage() {
               </button>
             </div>
 
-            <div className="confirm-action-box">
-              <div>
-                <strong>Cliente:</strong>{' '}
-                {selectedCliente
-                  ? `${selectedCliente.nombreCompleto} (${selectedCliente.identificacion})`
-                  : `${newClienteValidation.payload?.nombreCompleto ?? ''} (${newClienteValidation.payload?.identificacion ?? ''}) · se registrará al confirmar`}
-              </div>
-              <div>
-                <strong>Artículos a reservar:</strong>
-                <ul className="ps-delivery-items-list">
-                  {quote.lineas.map((l) => (
-                    <li key={l.varianteId}>
-                      {l.cantidad} × {l.productoNombre}
-                      {!isAtributoEstandar(l.atributo) ? ` (${l.atributo})` : ''} · {l.tarifaAplicada}{' '}
-                      ({formatUsd(l.precioUnitario)}) = <strong>{formatUsd(l.subtotal)}</strong>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <strong>Total del apartado:</strong> {formatUsd(quote.total)}
-                {quote.ahorroMayoristaTotal > 0 &&
-                  ` (incluye ahorro mayorista de ${formatUsd(quote.ahorroMayoristaTotal)})`}
-              </div>
-              {observacionInput.trim() && (
+            <div className="modal-body">
+              <div className="ps-modal-summary-box">
                 <div>
-                  <strong>Observación:</strong> {observacionInput.trim()}
+                  <strong>Cliente:</strong>{' '}
+                  {selectedCliente
+                    ? `${selectedCliente.nombreCompleto} (${selectedCliente.identificacion})`
+                    : `${newClienteValidation.payload?.nombreCompleto ?? ''} (${newClienteValidation.payload?.identificacion ?? ''}) · se registrará al confirmar`}
                 </div>
-              )}
-              <div className="confirm-action-motivo">
-                Esta operación únicamente <strong>reserva el stock</strong> y deja el apartado en
-                estado <strong>ACTIVO</strong> sin cobrar dinero todavía. Luego podrás registrar el
-                primer abono por separado.
+                <div>
+                  <strong>Artículos a reservar:</strong>
+                  <ul className="ps-delivery-items-list">
+                    {quote.lineas.map((l) => (
+                      <li key={l.varianteId}>
+                        {l.cantidad} × {l.productoNombre}
+                        {!isAtributoEstandar(l.atributo) ? ` (${l.atributo})` : ''} ·{' '}
+                        {l.tarifaAplicada} ({formatUsd(l.precioUnitario)}) ={' '}
+                        <strong>{formatUsd(l.subtotal)}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="ps-modal-total-line">
+                  <span>Total del apartado:</span>
+                  <strong>{formatUsd(quote.total)}</strong>
+                </div>
+                {quote.ahorroMayoristaTotal > 0 && (
+                  <div className="table-subtext ps-text-paid">
+                    Incluye ahorro mayorista automático de {formatUsd(quote.ahorroMayoristaTotal)}.
+                  </div>
+                )}
+                {observacionInput.trim() && (
+                  <div>
+                    <strong>Observación:</strong> {observacionInput.trim()}
+                  </div>
+                )}
               </div>
-            </div>
 
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => setShowCreateConfirmModal(false)}
-                disabled={isCreatingPlan}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={() => void handleConfirmCreatePlan()}
-                disabled={isCreatingPlan}
-              >
-                {isCreatingPlan
-                  ? submitStage === 'cliente'
-                    ? 'Registrando cliente...'
-                    : 'Creando apartado...'
-                  : 'Confirmar y reservar stock'}
-              </button>
+              <div className="alert alert-warning" role="note">
+                Esta operación únicamente <strong>reserva el stock</strong> y deja el apartado en
+                estado <strong>ACTIVO</strong> sin cobrar dinero todavía. La mercancía no se entrega
+                hasta completar el pago total.
+              </div>
+
+              <div className="ps-modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setShowCreateConfirmModal(false)}
+                  disabled={isCreatingPlan}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleConfirmCreatePlan()}
+                  disabled={isCreatingPlan}
+                >
+                  {isCreatingPlan
+                    ? submitStage === 'cliente'
+                      ? 'Registrando cliente...'
+                      : 'Creando apartado...'
+                    : 'Confirmar y reservar stock'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

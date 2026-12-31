@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { DetalleSesionCajaCard } from '../components/DetalleSesionCajaCard';
 import { VentaDetalleCard } from '../components/VentaDetalleCard';
 import { formatCajaError } from '../hooks/useMiCajaLive';
@@ -186,11 +186,9 @@ export function AdminVentasCajaPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-admin">Gerente / Dueño · Supervisión</span>
           <h2>Ventas y caja</h2>
           <p className="welcome-subtitle">
-            Supervisa en vivo las sesiones de caja abiertas y cerradas de tus empleados. Consulta en
-            modo solo lectura sin alterar los responsables del turno.
+            Supervisión de solo lectura de turnos de caja, arqueos y ventas registradas.
           </p>
         </div>
 
@@ -210,17 +208,7 @@ export function AdminVentasCajaPage() {
           >
             {isRefreshing || isRefreshingVentas ? 'Actualizando...' : 'Actualizar'}
           </button>
-          <Link to="/admin" className="btn btn-outline btn-sm">
-            ← Volver a inicio
-          </Link>
         </div>
-      </div>
-
-      <div className="alert alert-warning" role="status">
-        <strong>Supervisión de solo lectura:</strong> Consulta en vivo el estado de cada turno de
-        caja, resumen financiero, arqueos USD y ventas registradas. El gerente supervisa las cifras
-        sin cerrar ni modificar directamente la caja de un cajero. El cierre mensual del negocio y
-        los informes PDF siguen pendientes de implementación.
       </div>
 
       {error && (
@@ -245,13 +233,7 @@ export function AdminVentasCajaPage() {
 
       <section className="panel-card" aria-labelledby="supervision-sesiones-titulo">
         <div className="panel-header-row">
-          <div>
-            <h2 id="supervision-sesiones-titulo">Sesiones de caja registradas</h2>
-            <p className="panel-description">
-              {sesiones.length}{' '}
-              {sesiones.length === 1 ? 'sesión encontrada' : 'sesiones encontradas'}
-            </p>
-          </div>
+          <h2 id="supervision-sesiones-titulo">Sesiones de caja ({sesiones.length})</h2>
         </div>
 
         <div className="filter-bar">
@@ -293,7 +275,7 @@ export function AdminVentasCajaPage() {
         </div>
 
         {isInitialLoading ? (
-          <p className="empty-state">Cargando sesiones de caja desde el servidor...</p>
+          <p className="empty-state">Cargando sesiones de caja...</p>
         ) : sesiones.length === 0 ? (
           <p className="empty-state">
             No existen sesiones de caja que coincidan con los filtros seleccionados.
@@ -419,13 +401,7 @@ export function AdminVentasCajaPage() {
 
       <section className="panel-card" aria-labelledby="supervision-ventas-titulo">
         <div className="panel-header-row">
-          <div>
-            <h2 id="supervision-ventas-titulo">Supervisión de ventas registradas</h2>
-            <p className="panel-description">
-              {ventas.length} {ventas.length === 1 ? 'venta encontrada' : 'ventas encontradas'} ·
-              Registros históricos de solo lectura.
-            </p>
-          </div>
+          <h2 id="supervision-ventas-titulo">Ventas registradas ({ventas.length})</h2>
         </div>
 
         {ventasError && (

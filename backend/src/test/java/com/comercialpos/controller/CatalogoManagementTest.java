@@ -18,6 +18,7 @@ import com.comercialpos.security.JwtService;
 import com.comercialpos.security.OriginValidationFilter;
 import com.comercialpos.security.SecurityConfig;
 import com.comercialpos.service.CatalogoService;
+import com.comercialpos.service.SkuGeneratorService;
 import jakarta.servlet.http.Cookie;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
@@ -38,10 +40,12 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -58,6 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         OriginValidationFilter.class,
         JwtService.class,
         JwtAuthenticationFilter.class,
+        SkuGeneratorService.class,
         CatalogoService.class,
         GlobalExceptionHandler.class,
         CatalogoManagementTest.JwtPropsConfig.class
@@ -146,15 +151,17 @@ class CatalogoManagementTest {
     }
 
     @Test
-    void administradorCreaYActualizaCategoriaYDetectaDuplicado409() throws Exception {
+    void administradorCreaYActualizaCategoriaConPrefijoPermanenteYDetectaDuplicado409() throws Exception {
         when(categoriaRepository.existsByNombreIgnoreCase("Calzado")).thenReturn(false);
-        when(categoriaRepository.save(any(Categoria.class))).thenAnswer(inv -> {
+        when(categoriaRepository.existsByPrefijoSku("CAL")).thenReturn(false);
+        when(categoriaRepository.saveAndFlush(any(Categoria.class))).thenAnswer(inv -> {
             Categoria c = inv.getArgument(0);
             if (c.getId() == null) {
                 c.setId(1L);
             }
             return c;
         });
+        when(categoriaRepository.save(any(Categoria.class))).thenAnswer(inv -> inv.getArgument(0));
 
         mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -162,8 +169,21 @@ class CatalogoManagementTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.nombre").value("Calzado"))
+                .andExpect(jsonPath("$.prefijoSku").value("CAL"))
                 .andExpect(jsonPath("$.activa").value(true));
 
+        // Colisión de prefijo al crear categoría con nombre distinto -> genera CAL2
+        when(categoriaRepository.existsByNombreIgnoreCase("Calcetines")).thenReturn(false);
+        when(categoriaRepository.existsByPrefijoSku("CAL")).thenReturn(true);
+        when(categoriaRepository.existsByPrefijoSku("CAL2")).thenReturn(false);
+        mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombre\":\"Calcetines\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.nombre").value("Calcetines"))
+                .andExpect(jsonPath("$.prefijoSku").value("CAL2"));
+
+        // Duplicado por nombre -> 409 Conflict
         when(categoriaRepository.existsByNombreIgnoreCase("Calzado")).thenReturn(true);
         mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -171,13 +191,69 @@ class CatalogoManagementTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status").value(409));
 
+        // Renombrar categoría NO altera prefijoSku
         when(categoriaRepository.findById(1L)).thenReturn(Optional.of(categoriaCalzado));
         when(categoriaRepository.existsByNombreIgnoreCaseAndIdNot("Calzado Urbano", 1L)).thenReturn(false);
         mockMvc.perform(withCsrf(withTab(put("/api/categorias/1"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nombre\":\"Calzado Urbano\",\"activa\":true}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.nombre").value("Calzado Urbano"));
+                .andExpect(jsonPath("$.nombre").value("Calzado Urbano"))
+                .andExpect(jsonPath("$.prefijoSku").value("CAL"));
+    }
+
+    @Test
+    void reintentaCreacionCategoriaAnteColisionConcurrenteDePrefijoSinOcultarOtrosErrores() throws Exception {
+        AtomicInteger intentos = new AtomicInteger(0);
+        when(categoriaRepository.existsByNombreIgnoreCase("Calentadores")).thenReturn(false);
+        when(categoriaRepository.existsByPrefijoSku("CAL")).thenAnswer(inv -> intentos.get() > 0);
+        when(categoriaRepository.existsByPrefijoSku("CAL2")).thenReturn(false);
+        when(categoriaRepository.saveAndFlush(any(Categoria.class))).thenAnswer(inv -> {
+            Categoria c = inv.getArgument(0);
+            if (intentos.getAndIncrement() == 0) {
+                throw new DataIntegrityViolationException(
+                        "ERROR: duplicate key value violates unique constraint \"uq_categorias_prefijo_sku\""
+                );
+            }
+            c.setId(99L);
+            return c;
+        });
+
+        mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombre\":\"Calentadores\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.prefijoSku").value("CAL2"));
+
+        verify(categoriaRepository, times(2)).saveAndFlush(any(Categoria.class));
+
+        // Conflicto por nombre duplicado en restricción BD -> NO reintenta y retorna 409
+        when(categoriaRepository.existsByNombreIgnoreCase("Duplicada")).thenReturn(false);
+        when(categoriaRepository.existsByPrefijoSku("DUP")).thenReturn(false);
+        when(categoriaRepository.saveAndFlush(any(Categoria.class))).thenThrow(
+                new DataIntegrityViolationException(
+                        "ERROR: duplicate key value violates unique constraint \"categorias_nombre_key\""
+                )
+        );
+        mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombre\":\"Duplicada\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("Ya existe una categoría con el nombre")));
+        verify(categoriaRepository, times(3)).saveAndFlush(any(Categoria.class));
+
+        // Error distinto (p. ej. CHECK constraint) -> NO reintenta y NO se oculta
+        when(categoriaRepository.existsByNombreIgnoreCase("OtroError")).thenReturn(false);
+        when(categoriaRepository.existsByPrefijoSku("OTR")).thenReturn(false);
+        when(categoriaRepository.saveAndFlush(any(Categoria.class))).thenThrow(
+                new DataIntegrityViolationException("ERROR: check constraint \"chk_inesperado\" violated")
+        );
+        mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombre\":\"OtroError\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("Conflicto de integridad de datos")));
+        verify(categoriaRepository, times(4)).saveAndFlush(any(Categoria.class));
     }
 
     @Test
@@ -266,7 +342,7 @@ class CatalogoManagementTest {
     }
 
     @Test
-    void creaVariantesParaCalzadoMaquillajeYArticuloSimpleConStockInicialEnCero() throws Exception {
+    void creaVariantesConSkuAutomaticoParaCalzadoMaquillajeYArticuloSimpleConStockInicialEnCero() throws Exception {
         Producto zapato = new Producto(categoriaCalzado, "Zapato casual", null, true);
         zapato.setId(10L);
         Producto labial = new Producto(categoriaMaquillaje, "Labial mate", null, true);
@@ -277,8 +353,12 @@ class CatalogoManagementTest {
         when(productoRepository.findWithCategoriaById(10L)).thenReturn(Optional.of(zapato));
         when(productoRepository.findWithCategoriaById(20L)).thenReturn(Optional.of(labial));
         when(productoRepository.findWithCategoriaById(30L)).thenReturn(Optional.of(paraguas));
+        when(categoriaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(categoriaCalzado));
+        when(categoriaRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(categoriaMaquillaje));
+        when(categoriaRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(categoriaAccesorios));
+        when(categoriaRepository.save(any(Categoria.class))).thenAnswer(inv -> inv.getArgument(0));
         when(varianteRepository.existsBySkuIgnoreCase(any())).thenReturn(false);
-        when(varianteRepository.save(any(VarianteProducto.class))).thenAnswer(inv -> {
+        when(varianteRepository.saveAndFlush(any(VarianteProducto.class))).thenAnswer(inv -> {
             VarianteProducto v = inv.getArgument(0);
             if (v.getId() == null) {
                 v.setId(100L);
@@ -286,29 +366,35 @@ class CatalogoManagementTest {
             return v;
         });
 
+        // Cliente antiguo envía sku manual -> se ignora y se genera CAL-000001
         mockMvc.perform(withCsrf(withTab(post("/api/productos/10/variantes"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sku\":\"ZAP-CAS-38-NEG\",\"atributo\":\"Talla 38 / Negro\",\"precioMinorista\":32.50,\"precioMayorista\":27.00}"))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sku").value("CAL-000001"))
                 .andExpect(jsonPath("$.atributo").value("Talla 38 / Negro"))
                 .andExpect(jsonPath("$.stockFisico").value(0));
 
+        // Sin campo sku -> genera MAQ-000001
         mockMvc.perform(withCsrf(withTab(post("/api/productos/20/variantes"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"MAQ-LAB-NUDE02\",\"atributo\":\"Tono Nude 02\",\"precioMinorista\":6.50,\"precioMayorista\":5.00}"))
+                        .content("{\"atributo\":\"Tono Nude 02\",\"precioMinorista\":6.50,\"precioMayorista\":5.00}"))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sku").value("MAQ-000001"))
                 .andExpect(jsonPath("$.atributo").value("Tono Nude 02"));
 
+        // Artículo simple sin atributo ni sku -> atributo Estándar y SKU ACC-000001
         mockMvc.perform(withCsrf(withTab(post("/api/productos/30/variantes"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"ACC-PAR-001\",\"precioMinorista\":8.00,\"precioMayorista\":6.50}"))
+                        .content("{\"precioMinorista\":8.00,\"precioMayorista\":6.50}"))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sku").value("ACC-000001"))
                 .andExpect(jsonPath("$.atributo").value("Estándar"))
                 .andExpect(jsonPath("$.stockFisico").value(0));
     }
 
     @Test
-    void actualizarVarianteNoModificaStockYValidaSkuDuplicadoYPrecios() throws Exception {
+    void actualizarVarianteNoModificaStockNiSkuYRechazaIntentoDeCambioDeSku() throws Exception {
         Producto zapato = new Producto(categoriaCalzado, "Zapato casual", null, true);
         zapato.setId(10L);
         VarianteProducto existente = new VarianteProducto(
@@ -320,27 +406,53 @@ class CatalogoManagementTest {
         existente.setStockReservado(3);
 
         when(varianteRepository.findWithProductoById(50L)).thenReturn(Optional.of(existente));
-        when(varianteRepository.existsBySkuIgnoreCaseAndIdNot("ZAP-01", 50L)).thenReturn(false);
         when(varianteRepository.save(any(VarianteProducto.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        // 1. Cliente antiguo envía exactamente el SKU actual -> compatible (200), stock sin cambios
         mockMvc.perform(withCsrf(withTab(put("/api/variantes/50"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sku\":\"ZAP-01\",\"atributo\":\"Talla 38 / Negro Mate\",\"precioMinorista\":34.00,\"precioMayorista\":28.50,\"stockFisico\":999,\"stockReservado\":0}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sku").value("ZAP-01"))
                 .andExpect(jsonPath("$.stockFisico").value(15))
                 .andExpect(jsonPath("$.stockReservado").value(3))
                 .andExpect(jsonPath("$.stockDisponible").value(12));
 
-        when(productoRepository.findWithCategoriaById(10L)).thenReturn(Optional.of(zapato));
-        when(varianteRepository.existsBySkuIgnoreCase("ZAP-01")).thenReturn(true);
-        mockMvc.perform(withCsrf(withTab(post("/api/productos/10/variantes"), TAB_ADMIN, adminCookie))
+        // 2. Cliente nuevo omite SKU -> compatible (200), preserva SKU histórico
+        mockMvc.perform(withCsrf(withTab(put("/api/variantes/50"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"ZAP-01\",\"atributo\":\"Talla 39\",\"precioMinorista\":34.00,\"precioMayorista\":28.50}"))
-                .andExpect(status().isConflict());
+                        .content("{\"atributo\":\"Talla 38 / Negro Brillante\",\"precioMinorista\":35.00,\"precioMayorista\":29.00}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sku").value("ZAP-01"));
 
+        // 3. Intento de modificar el SKU -> rechazado con 400 Bad Request
+        mockMvc.perform(withCsrf(withTab(put("/api/variantes/50"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sku\":\"OTRO-SKU-99\",\"atributo\":\"Talla 38\",\"precioMinorista\":35.00,\"precioMayorista\":29.00}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("inmutable")));
+
+        // 4. Colisión con SKU histórico en POST -> salta CAL-000001 y genera CAL-000002
+        when(productoRepository.findWithCategoriaById(10L)).thenReturn(Optional.of(zapato));
+        when(categoriaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(categoriaCalzado));
+        when(categoriaRepository.save(any(Categoria.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(varianteRepository.existsBySkuIgnoreCase("CAL-000001")).thenReturn(true);
+        when(varianteRepository.existsBySkuIgnoreCase("CAL-000002")).thenReturn(false);
+        when(varianteRepository.saveAndFlush(any(VarianteProducto.class))).thenAnswer(inv -> {
+            VarianteProducto v = inv.getArgument(0);
+            v.setId(51L);
+            return v;
+        });
         mockMvc.perform(withCsrf(withTab(post("/api/productos/10/variantes"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"ZAP-02\",\"atributo\":\"Talla 40\",\"precioMinorista\":0,\"precioMayorista\":-5}"))
+                        .content("{\"atributo\":\"Talla 39\",\"precioMinorista\":34.00,\"precioMayorista\":28.50}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sku").value("CAL-000002"));
+
+        // 5. Precios inválidos -> 400
+        mockMvc.perform(withCsrf(withTab(post("/api/productos/10/variantes"), TAB_ADMIN, adminCookie))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"atributo\":\"Talla 40\",\"precioMinorista\":0,\"precioMayorista\":-5}"))
                 .andExpect(status().isBadRequest());
 
         verify(varianteRepository, never()).delete(any());
@@ -349,7 +461,8 @@ class CatalogoManagementTest {
     @Test
     void crearCategoriaValidaRetorna201YPersisteYRechazaSolicitudesInvalidas400() throws Exception {
         when(categoriaRepository.existsByNombreIgnoreCase("Calzado")).thenReturn(false);
-        when(categoriaRepository.save(any(Categoria.class))).thenAnswer(inv -> {
+        when(categoriaRepository.existsByPrefijoSku("CAL")).thenReturn(false);
+        when(categoriaRepository.saveAndFlush(any(Categoria.class))).thenAnswer(inv -> {
             Categoria c = inv.getArgument(0);
             c.setId(15L);
             return c;
@@ -361,11 +474,13 @@ class CatalogoManagementTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(15))
                 .andExpect(jsonPath("$.nombre").value("Calzado"))
+                .andExpect(jsonPath("$.prefijoSku").value("CAL"))
                 .andExpect(jsonPath("$.activa").value(true));
 
         ArgumentCaptor<Categoria> captor = ArgumentCaptor.forClass(Categoria.class);
-        verify(categoriaRepository).save(captor.capture());
+        verify(categoriaRepository).saveAndFlush(captor.capture());
         assertThat(captor.getValue().getNombre()).isEqualTo("Calzado");
+        assertThat(captor.getValue().getPrefijoSku()).isEqualTo("CAL");
         assertThat(captor.getValue().isActiva()).isTrue();
 
         mockMvc.perform(withCsrf(withTab(post("/api/categorias"), TAB_ADMIN, adminCookie))
@@ -400,7 +515,8 @@ class CatalogoManagementTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"categoriaId\":1,\"nombre\":\"Zapato escolar\",\"cantidadMinimaMayorista\":3}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.cantidadMinimaMayorista").value(3));
+                .andExpect(jsonPath("$.cantidadMinimaMayorista").value(3))
+                .andExpect(jsonPath("$.categoriaPrefijoSku").value("CAL"));
 
         // 2. Actualizar producto cambiando a minimo = 6 y luego a NULL (solo minorista) -> 200
         Producto zapatoEscolar = new Producto(categoriaCalzado, "Zapato escolar", null, true, 3);
@@ -430,8 +546,10 @@ class CatalogoManagementTest {
 
         // 4. Rechazar precioMayorista > precioMinorista al crear y editar variante -> 400
         zapatoEscolar.setCantidadMinimaMayorista(3);
+        when(categoriaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(categoriaCalzado));
+        when(categoriaRepository.save(any(Categoria.class))).thenAnswer(inv -> inv.getArgument(0));
         when(varianteRepository.existsBySkuIgnoreCase(any())).thenReturn(false);
-        when(varianteRepository.save(any(VarianteProducto.class))).thenAnswer(inv -> {
+        when(varianteRepository.saveAndFlush(any(VarianteProducto.class))).thenAnswer(inv -> {
             VarianteProducto v = inv.getArgument(0);
             if (v.getId() == null) v.setId(201L);
             return v;
@@ -439,28 +557,28 @@ class CatalogoManagementTest {
 
         mockMvc.perform(withCsrf(withTab(post("/api/productos/40/variantes"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"ZAP-ESC-35\",\"atributo\":\"Talla 35\",\"precioMinorista\":20.00,\"precioMayorista\":22.00}"))
+                        .content("{\"atributo\":\"Talla 35\",\"precioMinorista\":20.00,\"precioMayorista\":22.00}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("no puede ser superior al precio minorista")));
 
         // Permitir precioMayorista == precioMinorista y exponer productoCantidadMinimaMayorista -> 201
         mockMvc.perform(withCsrf(withTab(post("/api/productos/40/variantes"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"ZAP-ESC-35\",\"atributo\":\"Talla 35\",\"precioMinorista\":20.00,\"precioMayorista\":20.00}"))
+                        .content("{\"atributo\":\"Talla 35\",\"precioMinorista\":20.00,\"precioMayorista\":20.00}"))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sku").value("CAL-000001"))
                 .andExpect(jsonPath("$.productoCantidadMinimaMayorista").value(3));
 
         VarianteProducto varExistente = new VarianteProducto(
-                zapatoEscolar, "ZAP-ESC-35", "Talla 35",
+                zapatoEscolar, "CAL-000001", "Talla 35",
                 new BigDecimal("20.00"), new BigDecimal("18.00"), true
         );
         varExistente.setId(201L);
         when(varianteRepository.findWithProductoById(201L)).thenReturn(Optional.of(varExistente));
-        when(varianteRepository.existsBySkuIgnoreCaseAndIdNot("ZAP-ESC-35", 201L)).thenReturn(false);
 
         mockMvc.perform(withCsrf(withTab(put("/api/variantes/201"), TAB_ADMIN, adminCookie))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sku\":\"ZAP-ESC-35\",\"atributo\":\"Talla 35\",\"precioMinorista\":19.00,\"precioMayorista\":21.00}"))
+                        .content("{\"atributo\":\"Talla 35\",\"precioMinorista\":19.00,\"precioMayorista\":21.00}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("no puede ser superior al precio minorista")));
     }

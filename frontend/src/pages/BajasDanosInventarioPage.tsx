@@ -45,12 +45,7 @@ export function BajasDanosInventarioPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-inventory">Operación de inventario</span>
           <h2>Bajas por daños</h2>
-          <p className="welcome-subtitle">
-            Registra salidas de mercancía dañada o defectuosa descontando únicamente unidades
-            disponibles, sin contabilizarlas como ventas.
-          </p>
         </div>
 
         <div className="live-status-bar">
@@ -70,7 +65,7 @@ export function BajasDanosInventarioPage() {
             {isRefreshing ? 'Actualizando...' : 'Actualizar'}
           </button>
           <Link to="/inventario/existencias" className="btn btn-outline btn-sm">
-            ← Volver a existencias
+            Existencias
           </Link>
         </div>
       </div>
@@ -94,13 +89,7 @@ export function BajasDanosInventarioPage() {
 
         <section className="panel-card" aria-labelledby="bajas-variantes-titulo">
           <div className="panel-header-row">
-            <div>
-              <h2 id="bajas-variantes-titulo">Unidades disponibles por variante</h2>
-              <p className="panel-description">
-                Solo pueden darse de baja unidades disponibles. Las unidades reservadas permanecen
-                protegidas.
-              </p>
-            </div>
+            <h2 id="bajas-variantes-titulo">Variantes disponibles ({filteredTable.length})</h2>
           </div>
 
           <div className="filter-bar">
@@ -198,7 +187,6 @@ export function BajasDanosInventarioPage() {
         defaultTipo="BAJA_DANO"
         refreshTrigger={historyRefreshKey}
         title="Historial de bajas por daños"
-        description="Consulta las bajas por producto dañado registradas o cambia el filtro para revisar todo el inventario."
       />
     </div>
   );

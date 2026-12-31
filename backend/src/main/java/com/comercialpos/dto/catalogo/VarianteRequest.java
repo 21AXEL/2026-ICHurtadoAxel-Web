@@ -2,20 +2,26 @@ package com.comercialpos.dto.catalogo;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 
+/**
+ * Solicitud para crear o actualizar una variante de producto.
+ *
+ * <p>Política de SKU automático e inmutabilidad:
+ * <ul>
+ *   <li>En {@code POST /api/productos/{productoId}/variantes}: el campo {@code sku} es opcional;
+ *       el backend siempre genera automáticamente el código con formato {@code PREFIJO-000001}
+ *       y cualquier valor enviado por clientes antiguos se ignora.</li>
+ *   <li>En {@code PUT /api/variantes/{id}}: el {@code sku} es inmutable. Puede omitirse o enviarse
+ *       exactamente igual al valor almacenado (compatibilidad); si se envía un valor distinto,
+ *       el servidor rechaza la modificación con HTTP 400.</li>
+ * </ul>
+ */
 public record VarianteRequest(
-        @NotBlank(message = "El SKU es obligatorio")
-        @Size(min = 2, max = 60, message = "El SKU debe tener entre 2 y 60 caracteres")
-        @Pattern(
-                regexp = "^[a-zA-Z0-9._/-]+$",
-                message = "El SKU solo puede contener letras, números, punto, guion, guion bajo o barra"
-        )
+        @Size(max = 60, message = "El SKU no puede superar 60 caracteres")
         String sku,
 
         @Size(max = 120, message = "El atributo no puede superar 120 caracteres")

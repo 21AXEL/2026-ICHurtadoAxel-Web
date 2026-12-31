@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ConfirmDiscardChangesModal } from '../components/ConfirmDiscardChangesModal';
 import { VariantesModal } from '../components/VariantesModal';
 import { useProductosLive } from '../hooks/useProductosLive';
 import { ApiError } from '../services/apiClient';
@@ -12,17 +13,31 @@ import {
   crearVariante,
   listarCategorias,
 } from '../services/catalogoService';
-import type { CategoriaItem, ProductoItem } from '../types/catalogo';
+import type { CategoriaItem, ProductoItem, VariantePayload } from '../types/catalogo';
+import {
+  formatAutoSkuBadge,
+  formatProductoVarianteCreatedMessage,
+  formatVarianteCreatedMessage,
+  validateVarianteFormFields,
+} from '../utils/catalogoSkuFlow';
 import { parseCantidadMinimaMayorista } from '../utils/checkoutFlow';
 import {
   classifyProduct,
   formatPriceRange,
   formatUsd,
 } from '../utils/productPresentation';
+import { formatMayoristaDesde } from '../utils/quantityFormat';
+import {
+  EMPTY_CATEGORIA_SNAPSHOT,
+  EMPTY_PRODUCTO_SNAPSHOT,
+  hasCategoriaFormChanges,
+  hasProductoFormChanges,
+  requestGuardedExit,
+  type CategoriaFormDirtyState,
+  type ProductoFormDirtyState,
+} from '../utils/unsavedChanges';
 
 type CatalogoTab = 'productos' | 'categorias';
-
-const SKU_PATTERN = /^[a-zA-Z0-9._/-]+$/;
 
 function formatTime(date: Date | null): string {
   if (!date) return '—';
@@ -46,7 +61,7 @@ function formatCatalogError(err: unknown): string {
       case 404:
         return err.message || 'El registro solicitado no existe o fue eliminado.';
       case 409:
-        return err.message || 'Ya existe un registro con ese nombre o SKU.';
+        return err.message || 'Ya existe un registro con ese nombre o código.';
       default:
         return err.message || 'No se pudo completar la operación.';
     }
@@ -91,6 +106,8 @@ export function CatalogoPage() {
   const [editingCategoriaId, setEditingCategoriaId] = useState<number | null>(null);
   const [catNombre, setCatNombre] = useState('');
   const [catActiva, setCatActiva] = useState(true);
+  const [catInitialSnapshot, setCatInitialSnapshot] =
+    useState<CategoriaFormDirtyState>(EMPTY_CATEGORIA_SNAPSHOT);
   const [isSavingCat, setIsSavingCat] = useState(false);
   const [catError, setCatError] = useState<string | null>(null);
   const [catSuccess, setCatSuccess] = useState<string | null>(null);
@@ -103,15 +120,21 @@ export function CatalogoPage() {
   const [prodMinimoMayorista, setProdMinimoMayorista] = useState('');
   const [prodActivo, setProdActivo] = useState(true);
 
-  const [firstSku, setFirstSku] = useState('');
   const [firstAtributo, setFirstAtributo] = useState('');
   const [firstPrecioMinorista, setFirstPrecioMinorista] = useState('');
   const [firstPrecioMayorista, setFirstPrecioMayorista] = useState('');
+  const [prodInitialSnapshot, setProdInitialSnapshot] =
+    useState<ProductoFormDirtyState>(EMPTY_PRODUCTO_SNAPSHOT);
+
+  // Modal de confirmacion para descartar cambios sin guardar en formularios del catalogo
+  const [isDiscardModalOpen, setIsDiscardModalOpen] = useState(false);
+  const pendingDiscardActionRef = useRef<(() => void) | null>(null);
 
   // Si se creo el producto pero fallo su primera variante, guarda el ID creado para NO duplicarlo al reintentar
   const [pendingVariantProduct, setPendingVariantProduct] = useState<{
     id: number;
     nombre: string;
+    categoriaPrefijoSku: string;
   } | null>(null);
 
   const [isSavingProd, setIsSavingProd] = useState(false);
@@ -174,6 +197,23 @@ export function CatalogoPage() {
     [categorias]
   );
 
+  const editingCategoria = useMemo(
+    () =>
+      editingCategoriaId !== null
+        ? categorias.find((c) => c.id === editingCategoriaId) ?? null
+        : null,
+    [categorias, editingCategoriaId]
+  );
+
+  const selectedCategoriaPrefijo = useMemo(() => {
+    if (pendingVariantProduct) {
+      return pendingVariantProduct.categoriaPrefijoSku;
+    }
+    if (!prodCategoriaId) return null;
+    const found = categorias.find((c) => String(c.id) === prodCategoriaId);
+    return found?.prefijoSku ?? null;
+  }, [categorias, pendingVariantProduct, prodCategoriaId]);
+
   const modalProducto = useMemo(
     () => productos.find((p) => p.id === modalProductoId) ?? null,
     [productos, modalProductoId]
@@ -207,20 +247,99 @@ export function CatalogoPage() {
     setModalOpenCreate(false);
   }, []);
 
+  const hasUnsavedCategoriaChanges = useMemo(
+    () =>
+      hasCategoriaFormChanges(
+        {
+          nombre: catNombre,
+          activa: catActiva,
+        },
+        catInitialSnapshot
+      ),
+    [catNombre, catActiva, catInitialSnapshot]
+  );
+
+  const hasUnsavedProductoChanges = useMemo(
+    () =>
+      hasProductoFormChanges(
+        {
+          categoriaId: prodCategoriaId,
+          nombre: prodNombre,
+          descripcion: prodDescripcion,
+          minimoMayorista: prodMinimoMayorista,
+          activo: prodActivo,
+          firstAtributo,
+          firstPrecioMinorista,
+          firstPrecioMayorista,
+        },
+        prodInitialSnapshot
+      ),
+    [
+      prodCategoriaId,
+      prodNombre,
+      prodDescripcion,
+      prodMinimoMayorista,
+      prodActivo,
+      firstAtributo,
+      firstPrecioMinorista,
+      firstPrecioMayorista,
+      prodInitialSnapshot,
+    ]
+  );
+
+  const guardCatalogExit = useCallback(
+    (isDirty: boolean, isBusy: boolean, action: () => void) => {
+      requestGuardedExit({
+        isDirty,
+        isBusy,
+        hasPendingConfirmation: isDiscardModalOpen,
+        onProceed: action,
+        onPromptDiscard: () => {
+          pendingDiscardActionRef.current = action;
+          setIsDiscardModalOpen(true);
+        },
+      });
+    },
+    [isDiscardModalOpen]
+  );
+
+  const handleKeepEditingDiscardModal = useCallback(() => {
+    pendingDiscardActionRef.current = null;
+    setIsDiscardModalOpen(false);
+  }, []);
+
+  const handleConfirmDiscardModal = useCallback(() => {
+    const action = pendingDiscardActionRef.current;
+    pendingDiscardActionRef.current = null;
+    setIsDiscardModalOpen(false);
+    action?.();
+  }, []);
+
   // --- Handlers Categorias ---
   const resetCategoriaForm = () => {
     setEditingCategoriaId(null);
     setCatNombre('');
     setCatActiva(true);
+    setCatInitialSnapshot(EMPTY_CATEGORIA_SNAPSHOT);
     setCatError(null);
   };
 
-  const startEditCategoria = (cat: CategoriaItem) => {
+  const applyEditCategoria = (cat: CategoriaItem) => {
     setEditingCategoriaId(cat.id);
     setCatNombre(cat.nombre);
     setCatActiva(cat.activa);
+    setCatInitialSnapshot({ nombre: cat.nombre, activa: cat.activa });
     setCatError(null);
     setCatSuccess(null);
+  };
+
+  const startEditCategoria = (cat: CategoriaItem) => {
+    if (editingCategoriaId === cat.id) return;
+    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, () => applyEditCategoria(cat));
+  };
+
+  const requestCancelCategoriaForm = () => {
+    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, resetCategoriaForm);
   };
 
   const handleCategoriaSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -242,10 +361,14 @@ export function CatalogoPage() {
           nombre,
           activa: catActiva,
         });
-        setCatSuccess(`Categoría "${updated.nombre}" actualizada correctamente.`);
+        setCatSuccess(
+          `Categoría "${updated.nombre}" actualizada (prefijo ${updated.prefijoSku}).`
+        );
       } else {
         const created = await crearCategoria({ nombre, activa: true });
-        setCatSuccess(`Categoría "${created.nombre}" creada correctamente.`);
+        setCatSuccess(
+          `Categoría "${created.nombre}" creada. Prefijo SKU: ${created.prefijoSku}.`
+        );
       }
       resetCategoriaForm();
       await cargarCatalogo();
@@ -266,84 +389,83 @@ export function CatalogoPage() {
     setProdDescripcion('');
     setProdMinimoMayorista('');
     setProdActivo(true);
-    setFirstSku('');
     setFirstAtributo('');
     setFirstPrecioMinorista('');
     setFirstPrecioMayorista('');
+    setProdInitialSnapshot(EMPTY_PRODUCTO_SNAPSHOT);
     setProdError(null);
     setProdPartialNotice(null);
   };
 
-  const startEditProducto = (prod: ProductoItem) => {
+  const applyEditProducto = (prod: ProductoItem) => {
     const kind = classifyProduct(prod.variantes);
+    const simpleVar = kind === 'simple' && prod.variantes[0] ? prod.variantes[0] : null;
+    const snap: ProductoFormDirtyState = {
+      categoriaId: String(prod.categoriaId),
+      nombre: prod.nombre,
+      descripcion: prod.descripcion ?? '',
+      minimoMayorista:
+        prod.cantidadMinimaMayorista !== null ? String(prod.cantidadMinimaMayorista) : '',
+      activo: prod.activo,
+      firstAtributo: simpleVar ? simpleVar.atributo : '',
+      firstPrecioMinorista: simpleVar ? String(simpleVar.precioMinorista) : '',
+      firstPrecioMayorista: simpleVar ? String(simpleVar.precioMayorista) : '',
+    };
+
     setPendingVariantProduct(null);
     setProdPartialNotice(null);
     setEditingProductoId(prod.id);
-    setProdCategoriaId(String(prod.categoriaId));
-    setProdNombre(prod.nombre);
-    setProdDescripcion(prod.descripcion ?? '');
-    setProdMinimoMayorista(
-      prod.cantidadMinimaMayorista !== null ? String(prod.cantidadMinimaMayorista) : ''
-    );
-    setProdActivo(prod.activo);
-
-    if (kind === 'simple' && prod.variantes[0]) {
-      const simpleVar = prod.variantes[0];
-      setFirstSku(simpleVar.sku);
-      setFirstAtributo(simpleVar.atributo);
-      setFirstPrecioMinorista(String(simpleVar.precioMinorista));
-      setFirstPrecioMayorista(String(simpleVar.precioMayorista));
-    } else {
-      setFirstSku('');
-      setFirstAtributo('');
-      setFirstPrecioMinorista('');
-      setFirstPrecioMayorista('');
-    }
+    setProdCategoriaId(snap.categoriaId);
+    setProdNombre(snap.nombre);
+    setProdDescripcion(snap.descripcion);
+    setProdMinimoMayorista(snap.minimoMayorista);
+    setProdActivo(snap.activo);
+    setFirstAtributo(snap.firstAtributo);
+    setFirstPrecioMinorista(snap.firstPrecioMinorista);
+    setFirstPrecioMayorista(snap.firstPrecioMayorista);
+    setProdInitialSnapshot(snap);
     setProdError(null);
     setProdSuccess(null);
   };
 
-  const validateFirstVariantFields = (): {
-    sku: string;
-    atributo?: string;
-    precioMinorista: number;
-    precioMayorista: number;
-  } | null => {
-    const sku = firstSku.trim();
-    if (sku.length < 2 || sku.length > 60 || !SKU_PATTERN.test(sku)) {
-      setProdError(
-        'El SKU de la primera variante es obligatorio (2 a 60 caracteres: letras, números, punto, guion, guion bajo o barra).'
-      );
-      return null;
-    }
+  const startEditProducto = (prod: ProductoItem) => {
+    if (editingProductoId === prod.id) return;
+    guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, () => applyEditProducto(prod));
+  };
 
-    const minorista = Number(firstPrecioMinorista);
-    const mayorista = Number(firstPrecioMayorista);
-    if (!Number.isFinite(minorista) || minorista <= 0) {
-      setProdError('El precio minorista debe ser un monto mayor a 0.');
-      return null;
-    }
-    if (!Number.isFinite(mayorista) || mayorista <= 0) {
-      setProdError('El precio mayorista debe ser un monto mayor a 0.');
-      return null;
-    }
-    if (Number(mayorista.toFixed(2)) > Number(minorista.toFixed(2))) {
-      setProdError('El precio mayorista no puede ser superior al precio minorista.');
-      return null;
-    }
+  const requestCancelProductoForm = () => {
+    guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, resetProductoForm);
+  };
 
-    const atributo = firstAtributo.trim();
-    if (atributo.length > 120) {
-      setProdError('El atributo de la variante no puede superar 120 caracteres.');
+  const requestSwitchTab = (targetTab: CatalogoTab) => {
+    if (targetTab === activeTab) return;
+    if (activeTab === 'productos') {
+      guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, () => {
+        resetProductoForm();
+        setActiveTab(targetTab);
+      });
+      return;
+    }
+    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, () => {
+      resetCategoriaForm();
+      setActiveTab(targetTab);
+    });
+  };
+
+  const validateFirstVariantFields = (): VariantePayload | null => {
+    const result = validateVarianteFormFields(
+      {
+        atributo: firstAtributo,
+        precioMinorista: firstPrecioMinorista,
+        precioMayorista: firstPrecioMayorista,
+      },
+      true
+    );
+    if (result.error || !result.payload) {
+      setProdError(result.error ?? 'Verifica los datos de precios y presentación.');
       return null;
     }
-
-    return {
-      sku,
-      atributo: atributo || undefined,
-      precioMinorista: Number(minorista.toFixed(2)),
-      precioMayorista: Number(mayorista.toFixed(2)),
-    };
+    return result.payload;
   };
 
   const handleProductoSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -374,43 +496,22 @@ export function CatalogoPage() {
       }
 
       const isEditingSimple = editingKind === 'simple' && editingSoleVariant !== null;
-      let simpleVariantPayload: {
-        sku: string;
-        atributo: string;
-        precioMinorista: number;
-        precioMayorista: number;
-        activo: boolean;
-      } | null = null;
+      let simpleVariantPayload: VariantePayload | null = null;
 
       if (isEditingSimple && editingSoleVariant) {
-        const sku = firstSku.trim();
-        if (sku.length < 2 || sku.length > 60 || !SKU_PATTERN.test(sku)) {
-          setProdError(
-            'El SKU es obligatorio (2 a 60 caracteres: letras, números, punto, guion, guion bajo o barra).'
-          );
+        const result = validateVarianteFormFields(
+          {
+            atributo: editingSoleVariant.atributo,
+            precioMinorista: firstPrecioMinorista,
+            precioMayorista: firstPrecioMayorista,
+          },
+          editingSoleVariant.activo
+        );
+        if (result.error || !result.payload) {
+          setProdError(result.error ?? 'Verifica los precios ingresados.');
           return;
         }
-        const minorista = Number(firstPrecioMinorista);
-        const mayorista = Number(firstPrecioMayorista);
-        if (!Number.isFinite(minorista) || minorista <= 0) {
-          setProdError('El precio minorista debe ser un monto mayor a 0.');
-          return;
-        }
-        if (!Number.isFinite(mayorista) || mayorista <= 0) {
-          setProdError('El precio mayorista debe ser un monto mayor a 0.');
-          return;
-        }
-        if (Number(mayorista.toFixed(2)) > Number(minorista.toFixed(2))) {
-          setProdError('El precio mayorista no puede ser superior al precio minorista.');
-          return;
-        }
-        simpleVariantPayload = {
-          sku,
-          atributo: editingSoleVariant.atributo,
-          precioMinorista: Number(minorista.toFixed(2)),
-          precioMayorista: Number(mayorista.toFixed(2)),
-          activo: editingSoleVariant.activo,
-        };
+        simpleVariantPayload = result.payload;
       }
 
       setIsSavingProd(true);
@@ -432,9 +533,12 @@ export function CatalogoPage() {
 
       if (isEditingSimple && editingSoleVariant && simpleVariantPayload) {
         try {
-          await actualizarVariante(editingSoleVariant.id, simpleVariantPayload);
+          const updatedVar = await actualizarVariante(
+            editingSoleVariant.id,
+            simpleVariantPayload
+          );
           setProdSuccess(
-            `Producto simple "${updatedProduct.nombre}" y sus precios actualizados correctamente (stock sin cambios).`
+            `Producto simple "${updatedProduct.nombre}" actualizado (${updatedVar.sku}).`
           );
           resetProductoForm();
           await cargarCatalogo();
@@ -444,7 +548,7 @@ export function CatalogoPage() {
             return;
           }
           setProdError(
-            `Se actualizaron los datos del producto, pero no se pudo guardar el SKU o los precios: ${formatCatalogError(err)}`
+            `Se actualizaron los datos del producto, pero no se pudieron guardar los precios: ${formatCatalogError(err)}`
           );
           await cargarCatalogo();
         } finally {
@@ -470,15 +574,9 @@ export function CatalogoPage() {
 
       setIsSavingProd(true);
       try {
-        const createdVar = await crearVariante(pendingVariantProduct.id, {
-          ...variantData,
-          activo: true,
-        });
-        const productName = pendingVariantProduct.nombre;
+        const createdVar = await crearVariante(pendingVariantProduct.id, variantData);
         resetProductoForm();
-        setProdSuccess(
-          `Primera variante ${createdVar.sku} (${createdVar.atributo}) registrada para "${productName}" con stock inicial en 0.`
-        );
+        setProdSuccess(formatVarianteCreatedMessage(createdVar.sku, createdVar.atributo));
         await cargarCatalogo();
       } catch (err) {
         if (handleUnauthorized(err)) return;
@@ -489,7 +587,7 @@ export function CatalogoPage() {
       return;
     }
 
-    // MODO 3: Creacion completa de producto + primera variante
+    // MODO 3: Creacion completa de producto + primera variante (SKU generado en Spring Boot)
     if (!prodCategoriaId) {
       setProdError('Selecciona una categoría para el producto.');
       return;
@@ -527,13 +625,10 @@ export function CatalogoPage() {
     }
 
     try {
-      const createdVar = await crearVariante(createdProduct.id, {
-        ...variantData,
-        activo: true,
-      });
+      const createdVar = await crearVariante(createdProduct.id, variantData);
       resetProductoForm();
       setProdSuccess(
-        `Producto "${createdProduct.nombre}" y su primera variante ${createdVar.sku} (${createdVar.atributo}) registrados con stock inicial en 0.`
+        formatProductoVarianteCreatedMessage(createdProduct.nombre, createdVar.sku)
       );
       await cargarCatalogo();
     } catch (err) {
@@ -542,7 +637,11 @@ export function CatalogoPage() {
         return;
       }
       // Guardado parcial controlado: conservar el producto creado para NO duplicarlo al reintentar
-      setPendingVariantProduct({ id: createdProduct.id, nombre: createdProduct.nombre });
+      setPendingVariantProduct({
+        id: createdProduct.id,
+        nombre: createdProduct.nombre,
+        categoriaPrefijoSku: createdProduct.categoriaPrefijoSku,
+      });
       setProdPartialNotice(
         `El producto "${createdProduct.nombre}" ya fue guardado en el catálogo, pero no se pudo registrar su primera variante.`
       );
@@ -557,12 +656,7 @@ export function CatalogoPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-admin">Administración comercial</span>
           <h2>Catálogo y precios</h2>
-          <p className="welcome-subtitle">
-            Registra categorías, productos simples o con opciones comerciales y sus precios
-            minoristas y mayoristas. El stock se consulta aquí en modo solo lectura.
-          </p>
         </div>
         <div className="tab-bar" role="tablist" aria-label="Secciones de catálogo">
           <button
@@ -570,16 +664,16 @@ export function CatalogoPage() {
             role="tab"
             aria-selected={activeTab === 'productos'}
             className={`tab-btn ${activeTab === 'productos' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('productos')}
+            onClick={() => requestSwitchTab('productos')}
           >
-            Productos y variantes ({productos.length})
+            Productos ({productos.length})
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'categorias'}
             className={`tab-btn ${activeTab === 'categorias' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('categorias')}
+            onClick={() => requestSwitchTab('categorias')}
           >
             Categorías ({categorias.length})
           </button>
@@ -598,10 +692,6 @@ export function CatalogoPage() {
             <h2 id="form-categoria-titulo">
               {editingCategoriaId !== null ? 'Editar categoría' : 'Nueva categoría'}
             </h2>
-            <p className="panel-description">
-              Organiza el catálogo de la tienda por líneas de producto (ej. Electrodomésticos,
-              Calzado, Hogar, Accesorios, Juguetes).
-            </p>
 
             {catError && (
               <div className="alert alert-error" role="alert">
@@ -629,6 +719,14 @@ export function CatalogoPage() {
                 />
               </div>
 
+              {editingCategoria && (
+                <div className="sku-readonly-row">
+                  <span className="sku-readonly-label">Prefijo SKU</span>
+                  <code>{editingCategoria.prefijoSku}</code>
+                  <span className="sku-readonly-hint">No editable</span>
+                </div>
+              )}
+
               {editingCategoriaId !== null && (
                 <label className="checkbox-row">
                   <input
@@ -646,14 +744,14 @@ export function CatalogoPage() {
                   {isSavingCat
                     ? 'Guardando...'
                     : editingCategoriaId !== null
-                      ? 'Guardar cambios'
-                      : 'Crear categoría'}
+                      ? 'Guardar'
+                      : 'Guardar categoría'}
                 </button>
                 {editingCategoriaId !== null && (
                   <button
                     type="button"
                     className="btn btn-outline"
-                    onClick={resetCategoriaForm}
+                    onClick={requestCancelCategoriaForm}
                     disabled={isSavingCat}
                   >
                     Cancelar
@@ -665,13 +763,7 @@ export function CatalogoPage() {
 
           <section className="panel-card" aria-labelledby="lista-categorias-titulo">
             <div className="panel-header-row">
-              <div>
-                <h2 id="lista-categorias-titulo">Categorías registradas</h2>
-                <p className="panel-description">
-                  {categorias.length}{' '}
-                  {categorias.length === 1 ? 'categoría registrada' : 'categorías registradas'}
-                </p>
-              </div>
+              <h2 id="lista-categorias-titulo">Categorías ({categorias.length})</h2>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
@@ -695,6 +787,7 @@ export function CatalogoPage() {
                   <thead>
                     <tr>
                       <th>Nombre</th>
+                      <th>Prefijo SKU</th>
                       <th>Estado</th>
                       <th>Acciones</th>
                     </tr>
@@ -704,6 +797,9 @@ export function CatalogoPage() {
                       <tr key={cat.id}>
                         <td>
                           <strong>{cat.nombre}</strong>
+                        </td>
+                        <td>
+                          <code>{cat.prefijoSku}</code>
                         </td>
                         <td>
                           <span className={`pill ${cat.activa ? 'pill-success' : 'pill-muted'}`}>
@@ -737,15 +833,12 @@ export function CatalogoPage() {
                   ? 'Completar primera variante'
                   : 'Nuevo producto'}
             </h2>
-            <p className="panel-description">
-              {editingProductoId !== null
-                ? editingKind === 'simple'
-                  ? 'Edita los datos del producto simple junto con su SKU y precios minorista y mayorista.'
-                  : 'Actualiza los datos base del producto. Las opciones comerciales se administran individualmente en Gestionar variantes.'
-                : pendingVariantProduct !== null
-                  ? `Corrige el SKU o precios para completar la primera variante de "${pendingVariantProduct.nombre}" sin duplicar el producto.`
-                  : 'Registra el producto con su SKU y precios. Déjalo sin atributo para artículos simples o indica una presentación inicial.'}
-            </p>
+            {pendingVariantProduct !== null && (
+              <p className="panel-description">
+                Corrige precios o presentación para completar «{pendingVariantProduct.nombre}» sin
+                duplicar el producto.
+              </p>
+            )}
 
             {categoriasActivas.length === 0 &&
               editingProductoId === null &&
@@ -755,7 +848,7 @@ export function CatalogoPage() {
                   <button
                     type="button"
                     className="inline-link-btn"
-                    onClick={() => setActiveTab('categorias')}
+                    onClick={() => requestSwitchTab('categorias')}
                   >
                     Ir a Categorías
                   </button>
@@ -781,7 +874,7 @@ export function CatalogoPage() {
                   <button
                     type="button"
                     className="inline-link-btn"
-                    onClick={resetProductoForm}
+                    onClick={requestCancelProductoForm}
                   >
                     Registrar otro producto
                   </button>
@@ -890,18 +983,10 @@ export function CatalogoPage() {
                     <fieldset className="form-subsection">
                       <legend>Precios y SKU (producto simple)</legend>
 
-                      <div className="field-group">
-                        <label htmlFor="first-var-sku">SKU único</label>
-                        <input
-                          id="first-var-sku"
-                          type="text"
-                          placeholder="Ej. VENT-16-BLA o JUG-001"
-                          value={firstSku}
-                          onChange={(e) => setFirstSku(e.target.value)}
-                          disabled={isSavingProd}
-                          maxLength={60}
-                          required
-                        />
+                      <div className="sku-readonly-row">
+                        <span className="sku-readonly-label">SKU</span>
+                        <code>{editingSoleVariant.sku}</code>
+                        <span className="sku-readonly-hint">SKU no editable</span>
                       </div>
 
                       <div className="price-row">
@@ -1002,18 +1087,10 @@ export function CatalogoPage() {
                 <fieldset className="form-subsection">
                   <legend>Precio y presentación inicial</legend>
 
-                  <div className="field-group">
-                    <label htmlFor="first-var-sku">SKU único</label>
-                    <input
-                      id="first-var-sku"
-                      type="text"
-                      placeholder="Ej. VENT-16-BLA, ZAP-39-NEG o JUG-001"
-                      value={firstSku}
-                      onChange={(e) => setFirstSku(e.target.value)}
-                      disabled={isSavingProd}
-                      maxLength={60}
-                      required
-                    />
+                  <div className="sku-readonly-row" aria-live="polite">
+                    <span className="pill pill-info">
+                      {formatAutoSkuBadge(selectedCategoriaPrefijo)}
+                    </span>
                   </div>
 
                   <div className="field-group">
@@ -1068,8 +1145,7 @@ export function CatalogoPage() {
                   </div>
 
                   <div className="readonly-stock-note">
-                    El stock inicial siempre inicia en <strong>0</strong>. Las entradas se registran
-                    en el módulo de Inventario.
+                    Stock inicial: <strong>0</strong>. Las entradas se registran en Inventario.
                   </div>
                 </fieldset>
               )}
@@ -1091,21 +1167,21 @@ export function CatalogoPage() {
                       <span>Guardando...</span>
                     </>
                   ) : editingProductoId !== null ? (
-                    'Guardar cambios'
+                    'Guardar'
                   ) : pendingVariantProduct !== null ? (
-                    'Completar primera variante'
+                    'Guardar variante'
                   ) : (
-                    'Crear producto y primera variante'
+                    'Guardar producto'
                   )}
                 </button>
                 {editingProductoId !== null && (
                   <button
                     type="button"
                     className="btn btn-outline btn-full"
-                    onClick={resetProductoForm}
+                    onClick={requestCancelProductoForm}
                     disabled={isSavingProd}
                   >
-                    Cancelar edición
+                    Cancelar
                   </button>
                 )}
               </div>
@@ -1114,13 +1190,7 @@ export function CatalogoPage() {
 
           <section className="panel-card" aria-labelledby="lista-productos-titulo">
             <div className="panel-header-row">
-              <div>
-                <h2 id="lista-productos-titulo">Productos registrados</h2>
-                <p className="panel-description">
-                  Los productos simples muestran sus precios directamente; en artículos con varias
-                  opciones utiliza <strong>Gestionar variantes</strong> para editar cada una.
-                </p>
-              </div>
+              <h2 id="lista-productos-titulo">Productos ({productos.length})</h2>
               <div className="live-status-bar">
                 <span
                   className="live-indicator"
@@ -1216,7 +1286,7 @@ export function CatalogoPage() {
                             <div style={{ marginTop: '0.25rem' }}>
                               {prod.cantidadMinimaMayorista !== null ? (
                                 <span className="pill pill-info">
-                                  Mayorista desde {prod.cantidadMinimaMayorista} u.
+                                  {formatMayoristaDesde(prod.cantidadMinimaMayorista)}
                                 </span>
                               ) : (
                                 <span className="pill pill-muted">Solo minorista</span>
@@ -1377,6 +1447,12 @@ export function CatalogoPage() {
         onVarianteSaved={async () => {
           await cargarCatalogo();
         }}
+      />
+
+      <ConfirmDiscardChangesModal
+        isOpen={isDiscardModalOpen}
+        onKeepEditing={handleKeepEditingDiscardModal}
+        onConfirmDiscard={handleConfirmDiscardModal}
       />
     </div>
   );

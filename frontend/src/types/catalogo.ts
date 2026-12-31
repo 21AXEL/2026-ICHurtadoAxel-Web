@@ -1,6 +1,7 @@
 export interface CategoriaItem {
   id: number;
   nombre: string;
+  prefijoSku: string;
   activa: boolean;
 }
 
@@ -25,8 +26,11 @@ export interface VarianteItem {
   activo: boolean;
 }
 
+/**
+ * Payload para crear o editar una variante.
+ * El SKU es generado automáticamente e inmutable en Spring Boot, por lo que no se envía.
+ */
 export interface VariantePayload {
-  sku: string;
   atributo?: string;
   precioMinorista: number;
   precioMayorista: number;
@@ -37,6 +41,7 @@ export interface ProductoItem {
   id: number;
   categoriaId: number;
   categoriaNombre: string;
+  categoriaPrefijoSku: string;
   nombre: string;
   descripcion: string | null;
   activo: boolean;

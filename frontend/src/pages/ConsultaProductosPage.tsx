@@ -28,30 +28,19 @@ function formatTime(date: Date | null): string {
 const MODE_COPY: Record<
   ConsultaProductosMode,
   {
-    badge: string;
-    badgeClass: string;
     title: string;
-    subtitle: string;
     sectionTitle: string;
     defaultSoloActivos: boolean;
   }
 > = {
   cajero: {
-    badge: 'Cajero · Solo consulta',
-    badgeClass: 'pill pill-cashier',
-    title: 'Productos y existencias',
-    subtitle:
-      'Consulta precios vigentes y stock disponible actualizado automáticamente. Los productos simples muestran su precio directo; en artículos con varias opciones selecciona la variante antes de vender.',
-    sectionTitle: 'Catálogo disponible para consulta',
+    title: 'Productos',
+    sectionTitle: 'Catálogo',
     defaultSoloActivos: true,
   },
   inventario: {
-    badge: 'Encargado de inventario · Solo consulta',
-    badgeClass: 'pill pill-inventory',
-    title: 'Catálogo de productos',
-    subtitle:
-      'Consulta en vivo productos, categorías, SKU, presentaciones, precios establecidos por el gerente y existencias (físico, reservado y disponible). Las altas y ediciones de precios corresponden exclusivamente al Gerente.',
-    sectionTitle: 'Catálogo completo (solo lectura)',
+    title: 'Productos',
+    sectionTitle: 'Catálogo (solo lectura)',
     defaultSoloActivos: false,
   },
 };
@@ -135,9 +124,7 @@ export function ConsultaProductosPage({ mode }: ConsultaProductosPageProps) {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className={copy.badgeClass}>{copy.badge}</span>
           <h2>{copy.title}</h2>
-          <p className="welcome-subtitle">{copy.subtitle}</p>
         </div>
 
         <div className="live-status-bar">
@@ -180,15 +167,10 @@ export function ConsultaProductosPage({ mode }: ConsultaProductosPageProps) {
       <section className="panel-card" aria-labelledby="consulta-productos-titulo">
         <div className="panel-header-row">
           <div>
-            <h2 id="consulta-productos-titulo">{copy.sectionTitle}</h2>
-            <p className="panel-description">
-              {productosFiltrados.length}{' '}
-              {productosFiltrados.length === 1 ? 'producto encontrado' : 'productos encontrados'} ·
-              Disponible = Físico − Reservado
-              {mode === 'inventario'
-                ? ' · Para registrar ingresos, correcciones o bajas utiliza los módulos específicos de inventario.'
-                : ''}
-            </p>
+            <h2 id="consulta-productos-titulo">
+              {copy.sectionTitle} ({productosFiltrados.length})
+            </h2>
+            <p className="panel-description">Disponible = Físico − Reservado</p>
           </div>
         </div>
 
@@ -236,7 +218,7 @@ export function ConsultaProductosPage({ mode }: ConsultaProductosPageProps) {
         </div>
 
         {isInitialLoading ? (
-          <p className="empty-state">Cargando productos desde el servidor...</p>
+          <p className="empty-state">Cargando productos...</p>
         ) : productosFiltrados.length === 0 ? (
           <p className="empty-state">
             No hay productos que coincidan con los filtros seleccionados.

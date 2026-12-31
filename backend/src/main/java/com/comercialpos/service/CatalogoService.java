@@ -15,6 +15,8 @@ import com.comercialpos.exception.ResourceNotFoundException;
 import com.comercialpos.repository.CategoriaRepository;
 import com.comercialpos.repository.ProductoRepository;
 import com.comercialpos.repository.VarianteProductoRepository;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,19 +32,25 @@ import java.util.stream.Collectors;
 public class CatalogoService {
 
     public static final String ATRIBUTO_POR_DEFECTO = "Estándar";
+    private static final int MAX_REINTENTOS_PREFIJO_CATEGORIA = 10;
+    private static final String CONSTRAINT_PREFIJO_CATEGORIA = "uq_categorias_prefijo_sku";
+    private static final String CONSTRAINT_NOMBRE_CATEGORIA = "categorias_nombre_key";
 
     private final CategoriaRepository categoriaRepository;
     private final ProductoRepository productoRepository;
     private final VarianteProductoRepository varianteRepository;
+    private final SkuGeneratorService skuGeneratorService;
 
     public CatalogoService(
             CategoriaRepository categoriaRepository,
             ProductoRepository productoRepository,
-            VarianteProductoRepository varianteRepository
+            VarianteProductoRepository varianteRepository,
+            SkuGeneratorService skuGeneratorService
     ) {
         this.categoriaRepository = categoriaRepository;
         this.productoRepository = productoRepository;
         this.varianteRepository = varianteRepository;
+        this.skuGeneratorService = skuGeneratorService;
     }
 
     // =========================================================================
@@ -59,15 +67,45 @@ public class CatalogoService {
                 .toList();
     }
 
-    @Transactional
+    /**
+     * Crea una categoría con prefijo SKU único y permanente.
+     * No es {@code @Transactional} de forma intencional: cada intento delega en
+     * {@link SkuGeneratorService#persistirCategoriaConPrefijo(String, boolean)} con
+     * {@code Propagation.REQUIRES_NEW} para reintentar limpiamente desde una transacción nueva
+     * exclusivamente ante colisión concurrente en {@code uq_categorias_prefijo_sku}.
+     */
     public CategoriaResponse crearCategoria(CategoriaRequest request) {
         String nombre = normalizeRequiredText(request.nombre(), "El nombre de la categoría es obligatorio", 2, 80);
-        if (categoriaRepository.existsByNombreIgnoreCase(nombre)) {
-            throw new BusinessConflictException("Ya existe una categoría con el nombre '" + nombre + "'");
-        }
         boolean activa = request.activa() == null || request.activa();
-        Categoria saved = categoriaRepository.save(new Categoria(nombre, activa));
-        return CategoriaResponse.fromEntity(saved);
+
+        for (int intento = 1; intento <= MAX_REINTENTOS_PREFIJO_CATEGORIA; intento++) {
+            try {
+                Categoria saved = skuGeneratorService.persistirCategoriaConPrefijo(nombre, activa);
+                return CategoriaResponse.fromEntity(saved);
+            } catch (DataIntegrityViolationException ex) {
+                if (isConstraintViolation(ex, CONSTRAINT_NOMBRE_CATEGORIA)) {
+                    throw new BusinessConflictException("Ya existe una categoría con el nombre '" + nombre + "'");
+                }
+                if (isConstraintViolation(ex, CONSTRAINT_PREFIJO_CATEGORIA)) {
+                    if (intento == MAX_REINTENTOS_PREFIJO_CATEGORIA) {
+                        throw new BusinessConflictException(
+                                "No se pudo asignar un prefijo SKU único para la categoría por alta concurrencia. Intente nuevamente."
+                        );
+                    }
+                    continue;
+                }
+                // Si el nombre ya fue insertado por otra transacción concurrente con distinta capitalización,
+                // reportar conflicto de nombre en lugar de un error genérico, sin ocultar otros errores de BD.
+                if (categoriaRepository.existsByNombreIgnoreCase(nombre)) {
+                    throw new BusinessConflictException("Ya existe una categoría con el nombre '" + nombre + "'");
+                }
+                throw ex;
+            }
+        }
+
+        throw new BusinessConflictException(
+                "No se pudo asignar un prefijo SKU único para la categoría. Intente nuevamente."
+        );
     }
 
     @Transactional
@@ -80,6 +118,7 @@ public class CatalogoService {
             throw new BusinessConflictException("Ya existe otra categoría con el nombre '" + nombre + "'");
         }
 
+        // El prefijo_sku es permanente y nunca se modifica al renombrar la categoría.
         categoria.setNombre(nombre);
         if (request.activa() != null) {
             categoria.setActiva(request.activa());
@@ -209,30 +248,40 @@ public class CatalogoService {
 
     @Transactional
     public VarianteResponse crearVariante(Long productoId, VarianteRequest request) {
-        Producto producto = productoRepository.findWithCategoriaById(productoId)
-                .orElseThrow(() -> new ResourceNotFoundException("Producto no encontrado con id " + productoId));
-
-        String sku = normalizeRequiredText(request.sku(), "El SKU es obligatorio", 2, 60);
-        if (varianteRepository.existsBySkuIgnoreCase(sku)) {
-            throw new BusinessConflictException("El SKU '" + sku + "' ya se encuentra registrado");
-        }
-
+        // Validar primero los campos de entrada antes de adquirir el bloqueo pesimista de la categoría.
+        // Nota de compatibilidad: si un cliente antiguo envía el campo "sku", el backend lo ignora
+        // y genera siempre el código definitivo con formato PREFIJO-000001.
         String atributo = normalizeAtributo(request.atributo());
         BigDecimal precioMinorista = normalizePrice(request.precioMinorista(), "precio minorista");
         BigDecimal precioMayorista = normalizePrice(request.precioMayorista(), "precio mayorista");
         validateCoherenciaPrecios(precioMinorista, precioMayorista);
         boolean activo = request.activo() == null || request.activo();
 
+        Producto producto = productoRepository.findWithCategoriaById(productoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Producto no encontrado con id " + productoId));
+
+        Categoria categoriaBloqueada = categoriaRepository.findByIdForUpdate(producto.getCategoria().getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Categoría no encontrada con id " + producto.getCategoria().getId()
+                ));
+
+        String skuGenerado = skuGeneratorService.generarSiguienteSku(
+                categoriaBloqueada,
+                varianteRepository::existsBySkuIgnoreCase
+        );
+
+        categoriaRepository.save(categoriaBloqueada);
+
         // Stock siempre inicia en 0; las entradas y ajustes se registran desde el modulo de inventario.
         VarianteProducto variante = new VarianteProducto(
                 producto,
-                sku,
+                skuGenerado,
                 atributo,
                 precioMinorista,
                 precioMayorista,
                 activo
         );
-        VarianteProducto saved = varianteRepository.save(variante);
+        VarianteProducto saved = varianteRepository.saveAndFlush(variante);
         return VarianteResponse.fromEntity(saved);
     }
 
@@ -241,9 +290,16 @@ public class CatalogoService {
         VarianteProducto variante = varianteRepository.findWithProductoById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Variante no encontrada con id " + id));
 
-        String sku = normalizeRequiredText(request.sku(), "El SKU es obligatorio", 2, 60);
-        if (varianteRepository.existsBySkuIgnoreCaseAndIdNot(sku, id)) {
-            throw new BusinessConflictException("El SKU '" + sku + "' ya pertenece a otra variante");
+        // El SKU de una variante es inmutable. Se admite omitirlo (null/vacío) o enviar exactamente
+        // el SKU actual por compatibilidad con clientes antiguos; cualquier intento de cambiarlo se rechaza.
+        if (request.sku() != null && !request.sku().isBlank()) {
+            String skuSolicitado = request.sku().trim();
+            if (!skuSolicitado.equals(variante.getSku())) {
+                throw new BusinessValidationException(
+                        "El SKU de una variante es inmutable y no puede modificarse (SKU actual: '"
+                                + variante.getSku() + "')"
+                );
+            }
         }
 
         String atributo = normalizeAtributo(request.atributo());
@@ -251,8 +307,7 @@ public class CatalogoService {
         BigDecimal precioMayorista = normalizePrice(request.precioMayorista(), "precio mayorista");
         validateCoherenciaPrecios(precioMinorista, precioMayorista);
 
-        // No se modifica stockFisico ni stockReservado desde el catalogo.
-        variante.setSku(sku);
+        // No se modifica sku, stockFisico ni stockReservado desde la edición de catálogo.
         variante.setAtributo(atributo);
         variante.setPrecioMinorista(precioMinorista);
         variante.setPrecioMayorista(precioMayorista);
@@ -262,6 +317,25 @@ public class CatalogoService {
 
         VarianteProducto saved = varianteRepository.save(variante);
         return VarianteResponse.fromEntity(saved);
+    }
+
+    private boolean isConstraintViolation(DataIntegrityViolationException ex, String constraintName) {
+        Throwable cursor = ex;
+        String targetLower = constraintName.toLowerCase(Locale.ROOT);
+        while (cursor != null) {
+            if (cursor instanceof ConstraintViolationException cve) {
+                String actual = cve.getConstraintName();
+                if (actual != null && actual.toLowerCase(Locale.ROOT).contains(targetLower)) {
+                    return true;
+                }
+            }
+            String message = cursor.getMessage();
+            if (message != null && message.toLowerCase(Locale.ROOT).contains(targetLower)) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     private String normalizeRequiredText(String raw, String message, int min, int max) {

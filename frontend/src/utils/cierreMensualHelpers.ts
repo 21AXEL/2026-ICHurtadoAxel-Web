@@ -21,13 +21,13 @@ export function getEstadoPeriodoMeta(estado: EstadoPeriodoCierre): EstadoPeriodo
       return {
         label: 'Cerrado',
         pillClass: 'pill pill-success',
-        description: 'Período consolidado en snapshot histórico inmutable. Informe PDF disponible.',
+        description: 'Período cerrado definitivamente. Informe PDF disponible.',
       };
     case 'DISPONIBLE':
       return {
         label: 'Disponible para cierre',
         pillClass: 'pill pill-info',
-        description: 'Mes finalizado y sin sesiones de caja abiertas bloqueantes.',
+        description: 'Mes finalizado y sin sesiones de caja abiertas.',
       };
     case 'BLOQUEADO':
       return {
@@ -40,7 +40,7 @@ export function getEstadoPeriodoMeta(estado: EstadoPeriodoCierre): EstadoPeriodo
       return {
         label: 'En curso',
         pillClass: 'pill pill-warning',
-        description: 'El mes calendario aún no ha finalizado en America/Guayaquil; no puede cerrarse.',
+        description: 'El mes aún está en curso y no puede cerrarse todavía.',
       };
   }
 }

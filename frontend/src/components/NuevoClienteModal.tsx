@@ -105,14 +105,8 @@ export function NuevoClienteModal({ isOpen, onClose, onCreated }: NuevoClienteMo
       >
         <div className="modal-header">
           <div className="modal-title-group">
-            <div className="modal-meta-row">
-              <span className="pill pill-cashier">Registro rápido</span>
-            </div>
             <h2 id="modal-nuevo-cliente-titulo">Nuevo cliente</h2>
-            <p className="modal-subtitle">
-              Registra el comprador sin salir de la venta. Al guardar se seleccionará
-              automáticamente conservando tu carrito y el efectivo ingresado.
-            </p>
+            <p className="modal-subtitle">Se seleccionará automáticamente en la venta actual.</p>
           </div>
           <div className="modal-header-actions">
             <button
@@ -193,10 +187,10 @@ export function NuevoClienteModal({ isOpen, onClose, onCreated }: NuevoClienteMo
                 {isSubmitting ? (
                   <>
                     <span className="spinner" aria-hidden="true" />
-                    <span>Guardando cliente...</span>
+                    <span>Guardando...</span>
                   </>
                 ) : (
-                  'Registrar y seleccionar'
+                  'Guardar'
                 )}
               </button>
               <button
@@ -205,7 +199,7 @@ export function NuevoClienteModal({ isOpen, onClose, onCreated }: NuevoClienteMo
                 onClick={handleClose}
                 disabled={isSubmitting}
               >
-                Volver al cobro
+                Cancelar
               </button>
             </div>
           </form>

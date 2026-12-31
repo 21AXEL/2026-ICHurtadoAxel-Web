@@ -109,11 +109,7 @@ export function EntradaInventarioForm({
 
   return (
     <section className="panel-card" aria-labelledby="form-entrada-titulo">
-      <h2 id="form-entrada-titulo">Registrar entrada de mercancía</h2>
-      <p className="panel-description">
-        Incrementa el stock físico de una variante activa. El movimiento queda auditado con tu
-        usuario autenticado.
-      </p>
+      <h2 id="form-entrada-titulo">Registrar entrada</h2>
 
       {formError && (
         <div className="alert alert-error" role="alert">

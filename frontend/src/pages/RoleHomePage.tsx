@@ -35,8 +35,7 @@ export function RoleHomePage() {
 
       <section aria-labelledby="modulos-disponibles-titulo">
         <div className="section-heading">
-          <h3 id="modulos-disponibles-titulo">Secciones de tu panel</h3>
-          <p>Selecciona un módulo del menú o desde los accesos directos para continuar.</p>
+          <h3 id="modulos-disponibles-titulo">Accesos rápidos</h3>
         </div>
 
         <div className="module-grid">
@@ -44,13 +43,11 @@ export function RoleHomePage() {
             <Link key={item.to} to={item.to} className="module-card">
               <div className="module-card-header">
                 <h4>{item.label}</h4>
-                <span className={`pill ${item.implemented ? 'pill-success' : 'pill-muted'}`}>
-                  {item.implemented ? 'Disponible' : 'Pendiente'}
-                </span>
+                {!item.implemented && <span className="pill pill-muted">Pendiente</span>}
               </div>
               <p>{item.description}</p>
               <span className="module-card-cta">
-                {item.implemented ? 'Abrir módulo →' : 'Ver estado →'}
+                {item.implemented ? 'Abrir →' : 'Ver estado →'}
               </span>
             </Link>
           ))}

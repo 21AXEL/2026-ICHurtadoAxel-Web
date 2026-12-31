@@ -37,6 +37,7 @@ import {
   validateObservacionCierre,
 } from '../utils/cierreMensualHelpers';
 import { formatUsd } from '../utils/productPresentation';
+import { formatUnidades } from '../utils/quantityFormat';
 
 type CierreTab = 'previsualizar' | 'confirmar' | 'historial';
 
@@ -361,7 +362,7 @@ export function CierreMensualPage() {
 
       setConfirmedCierre(creado);
       setConfirmSuccessNotice(
-        `Cierre mensual ${creado.numeroInforme ?? ''} confirmado correctamente. El snapshot histórico inmutable ya quedó guardado.`
+        `Cierre mensual ${creado.numeroInforme ?? ''} confirmado. El registro histórico definitivo ya quedó guardado.`
       );
       setConfirmStep(1);
       setConfirmCheckbox(false);
@@ -412,7 +413,7 @@ export function CierreMensualPage() {
       const existing = await obtenerCierreMensualPorPeriodo(selectedAnio, selectedMes);
       setConfirmedCierre(existing);
       setConfirmSuccessNotice(
-        `Estado verificado en servidor: el cierre ${existing.numeroInforme ?? ''} ya existe y es definitivo.`
+        `El cierre ${existing.numeroInforme ?? ''} ya existe y es definitivo.`
       );
       void fetchPeriodos(selectedAnio);
       void fetchPreview(selectedAnio, selectedMes);
@@ -421,7 +422,7 @@ export function CierreMensualPage() {
       if (handleUnauthorized(err)) return;
       if (err instanceof ApiError && err.status === 404) {
         setConfirmError(
-          'Se consultó el servidor y el período sigue sin cerrarse. Revisa la previsualización actualizada antes de decidir.'
+          'El período sigue sin cerrarse. Revisa la previsualización actualizada antes de continuar.'
         );
         void fetchPeriodos(selectedAnio);
         void fetchPreview(selectedAnio, selectedMes);
@@ -448,9 +449,7 @@ export function CierreMensualPage() {
           <div>
             <h2>Cierre mensual e informes</h2>
             <p className="panel-description">
-              Consolidación mensual definitiva del negocio en calendario{' '}
-              <strong>America/Guayaquil</strong> y descarga de informes internos PDF desde snapshot
-              inmutable.
+              Consolidación mensual definitiva e informes internos en PDF.
             </p>
           </div>
           <div className="cierre-header-actions">
@@ -461,7 +460,7 @@ export function CierreMensualPage() {
               onClick={handleRefreshAll}
               disabled={isLoadingPreview || isLoadingPeriodos || isLoadingHistorial}
             >
-              Actualizar datos
+              Actualizar
             </button>
           </div>
         </div>
@@ -521,7 +520,7 @@ export function CierreMensualPage() {
           <div>
             <strong>No se pudo descargar el informe PDF:</strong> {pdfDownloadError.message}
             <div className="table-subtext">
-              El cierre mensual sigue intacto en el servidor. Puedes reintentar únicamente la descarga del PDF.
+              El cierre mensual sigue guardado. Puedes reintentar la descarga del PDF.
             </div>
           </div>
           <button
@@ -662,14 +661,12 @@ export function CierreMensualPage() {
               <section className="panel-card">
                 <div className="panel-header-row">
                   <div>
-                    <h3>
-                      {syncedPreview.periodoEtiqueta} ({syncedPreview.zonaHoraria})
-                    </h3>
+                    <h3>{syncedPreview.periodoEtiqueta}</h3>
                     <p className="panel-description">
                       {syncedPreview.yaCerrado
-                        ? `Período cerrado definitivamente con el comprobante ${syncedPreview.numeroInformeExistente ?? ''}. Las cifras mostradas provienen del snapshot histórico inmutable.`
+                        ? `Período cerrado con el informe ${syncedPreview.numeroInformeExistente ?? ''}. Las cifras corresponden al registro histórico definitivo.`
                         : canConfirmSelected
-                          ? 'El período finalizó y aprobó todas las validaciones bloqueantes. Revisa las cifras antes de pasar a confirmación.'
+                          ? 'El período finalizó y cumplió las validaciones obligatorias.'
                           : 'Este período presenta bloqueos activos y no puede cerrarse todavía.'}
                     </p>
                   </div>
@@ -707,7 +704,7 @@ export function CierreMensualPage() {
                         disabled={!canConfirmSelected}
                         onClick={() => setActiveTab('confirmar')}
                       >
-                        Ir a confirmar cierre
+                        Confirmar cierre
                       </button>
                     )}
                   </div>
@@ -733,9 +730,7 @@ export function CierreMensualPage() {
                   })}
                 </div>
                 <p className="cierre-method-note">
-                  Nota: la validación <strong>V-05</strong> (autorización exclusiva{' '}
-                  <code>ADMINISTRADOR</code> y usuario activo en PostgreSQL) se aplica
-                  automáticamente en la capa de seguridad en cada petición.
+                  Solo el Gerente / Dueño puede confirmar el cierre mensual.
                 </p>
 
                 {/* Sesiones abiertas bloqueantes */}
@@ -861,8 +856,7 @@ export function CierreMensualPage() {
                   <p className="panel-description">
                     Confirmado por{' '}
                     <strong>{activeConfirmedForDisplay.usuarioCierreNombre ?? 'Gerente'}</strong> el{' '}
-                    <strong>{formatEcuadorDateTime(activeConfirmedForDisplay.fechaCierre)}</strong> (
-                    {activeConfirmedForDisplay.zonaHoraria}). Snapshot histórico inmutable.
+                    <strong>{formatEcuadorDateTime(activeConfirmedForDisplay.fechaCierre)}</strong>.
                   </p>
                 </div>
 
@@ -956,7 +950,7 @@ export function CierreMensualPage() {
                 <div>
                   <h3>Confirmación no disponible para {syncedPreview.periodoEtiqueta}</h3>
                   <p className="panel-description">
-                    El servidor bloqueó el cierre de este período por las siguientes validaciones:
+                    Este período no puede cerrarse por las siguientes validaciones:
                   </p>
                 </div>
                 <button
@@ -993,20 +987,16 @@ export function CierreMensualPage() {
             <section className="panel-card">
               <div className="panel-header-row">
                 <div>
-                  <h3>Confirmar cierre mensual — {syncedPreview.periodoEtiqueta}</h3>
-                  <p className="panel-description">
-                    Proceso de confirmación en 2 pasos. Los totales se congelarán en un snapshot
-                    histórico inmutable.
-                  </p>
+                  <h3>Confirmar cierre — {syncedPreview.periodoEtiqueta}</h3>
                 </div>
                 <span className="pill pill-info">Paso {confirmStep} de 2</span>
               </div>
 
               <div className="alert alert-warning" role="note">
                 <strong>Operación definitiva e irreversible:</strong> al confirmar el cierre mensual
-                de <strong>{syncedPreview.periodoEtiqueta}</strong>, el sistema creará un snapshot histórico
-                inmutable con comprobante único <code>CM-YYYYMM-NNNN</code> y bloqueará cualquier
-                registro o modificación retroactiva sobre ese período.
+                de <strong>{syncedPreview.periodoEtiqueta}</strong>, el sistema generará el registro
+                histórico definitivo <code>CM-YYYYMM-NNNN</code> y bloqueará cambios retroactivos
+                sobre ese período.
               </div>
 
               {/* Resumen compacto de cifras a congelar */}
@@ -1028,7 +1018,7 @@ export function CierreMensualPage() {
                 </div>
                 <div>
                   <span className="table-subtext">Bajas por daños</span>
-                  <strong>{syncedPreview.resumenConsolidado.unidadesBajasDano} u.</strong>
+                  <strong>{formatUnidades(syncedPreview.resumenConsolidado.unidadesBajasDano)}</strong>
                 </div>
                 <div>
                   <span className="table-subtext">Meta mensual</span>
@@ -1067,23 +1057,22 @@ export function CierreMensualPage() {
                       className="btn btn-outline"
                       onClick={() => setActiveTab('previsualizar')}
                     >
-                      Volver a revisar cifras
+                      Volver
                     </button>
                     <button
                       type="button"
                       className="btn btn-primary"
                       onClick={handleAdvanceToStep2}
                     >
-                      Continuar a confirmación final (Paso 2)
+                      Continuar
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="cierre-confirm-step-box is-final-step">
-                  <h4>Paso 2: Confirmación definitiva del período {syncedPreview.periodoEtiqueta}</h4>
+                  <h4>Paso 2: Confirmación definitiva — {syncedPreview.periodoEtiqueta}</h4>
                   <p className="panel-description">
-                    Al pulsar el botón de confirmación se enviará una única solicitud definitiva al
-                    servidor. No cierres la pestaña mientras finaliza la consolidación.
+                    No cierres esta pestaña mientras se guarda el cierre definitivo.
                   </p>
 
                   {observacionInput.trim() && (
@@ -1124,9 +1113,7 @@ export function CierreMensualPage() {
                       disabled={!confirmCheckbox || isConfirming}
                       onClick={() => void handleConfirmarDefinitivo()}
                     >
-                      {isConfirming
-                        ? 'Confirmando cierre mensual...'
-                        : 'Confirmar cierre definitivo'}
+                      {isConfirming ? 'Confirmando...' : 'Confirmar cierre'}
                     </button>
                   </div>
                 </div>
@@ -1142,13 +1129,7 @@ export function CierreMensualPage() {
       {activeTab === 'historial' && (
         <section className="panel-card">
           <div className="panel-header-row">
-            <div>
-              <h3>Historial de cierres mensuales confirmados</h3>
-              <p className="panel-description">
-                Consulta cualquier cierre histórico o descarga su informe interno PDF sin alterar el
-                snapshot congelado.
-              </p>
-            </div>
+            <h3>Historial de cierres ({historial.length})</h3>
             <div className="cierre-history-filters">
               <select
                 aria-label="Filtrar historial por año"
@@ -1309,8 +1290,7 @@ export function CierreMensualPage() {
                 {detailModalCierre && (
                   <p className="modal-subtitle">
                     Confirmado por {detailModalCierre.usuarioCierreNombre} el{' '}
-                    {formatEcuadorDateTime(detailModalCierre.fechaCierre)} (
-                    {detailModalCierre.zonaHoraria})
+                    {formatEcuadorDateTime(detailModalCierre.fechaCierre)}
                   </p>
                 )}
               </div>
@@ -1348,7 +1328,7 @@ export function CierreMensualPage() {
 
             <div className="modal-body">
               {isLoadingDetailModal && (
-                <p className="panel-description">Cargando snapshot histórico del cierre...</p>
+                <p className="panel-description">Cargando detalle del cierre...</p>
               )}
               {detailModalError && (
                 <div className="alert alert-error" role="alert">

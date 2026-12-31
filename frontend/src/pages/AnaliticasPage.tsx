@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { InfoHelp } from '../components/InfoHelp';
 import {
   DailyStackedBarChart,
   GoalProgressBar,
@@ -29,6 +30,10 @@ import {
   type DashboardFilterFormState,
 } from '../utils/analiticasHelpers';
 import { formatUsd, isAtributoEstandar } from '../utils/productPresentation';
+import {
+  formatUnidades,
+  formatUnidadesComercializadas,
+} from '../utils/quantityFormat';
 
 const FOCUS_REFRESH_COOLDOWN_MS = 15_000;
 
@@ -186,7 +191,7 @@ export function AnaliticasPage() {
       totalValue: rankingMetric === 'valor' ? p.valorTotal : p.unidadesTotales,
       secondaryText:
         rankingMetric === 'valor'
-          ? `${p.unidadesTotales} u. comercializadas`
+          ? formatUnidadesComercializadas(p.unidadesTotales)
           : formatUsd(p.valorTotal),
     }));
   }, [dashboard, rankingMetric]);
@@ -209,7 +214,7 @@ export function AnaliticasPage() {
       totalValue: rankingMetric === 'valor' ? v.valorTotal : v.unidadesTotales,
       secondaryText:
         rankingMetric === 'valor'
-          ? `${v.unidadesTotales} u. comercializadas`
+          ? formatUnidadesComercializadas(v.unidadesTotales)
           : formatUsd(v.valorTotal),
     }));
   }, [dashboard, rankingMetric]);
@@ -231,11 +236,9 @@ export function AnaliticasPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-admin">Gerente / Dueño · Analíticas</span>
-          <h2>Panel gerencial de analíticas</h2>
+          <h2>Analíticas</h2>
           <p className="welcome-subtitle">
-            Actividad comercial completada (ventas presenciales + Plan Separe entregados) separada
-            de la recaudación real de caja, sin doble contabilización.
+            Ventas presenciales y Plan Separe entregados, separados de la recaudación en caja.
           </p>
         </div>
 
@@ -246,7 +249,7 @@ export function AnaliticasPage() {
               {dashboard.periodo.fechaFin})
             </span>
           )}
-          <span className="live-indicator" title="Calendario comercial America/Guayaquil">
+          <span className="live-indicator" title="Horario de Ecuador">
             <span className={`live-dot ${isRefreshing ? 'is-syncing' : ''}`} aria-hidden="true" />
             <span>Actualizado: {formatTime(lastUpdatedAt)}</span>
           </span>
@@ -406,7 +409,7 @@ export function AnaliticasPage() {
 
       {isLoading && !dashboard ? (
         <div className="panel-card">
-          <p className="empty-state-inline">Cargando indicadores gerenciales desde PostgreSQL...</p>
+          <p className="empty-state-inline">Cargando analíticas...</p>
         </div>
       ) : dashboard ? (
         <>
@@ -429,7 +432,12 @@ export function AnaliticasPage() {
                 </span>
               </div>
               <div className="kpi-footnote">
-                Ventas directas + Plan Separe entregados (métrica operativa, no utilidad neta).
+                Ventas directas + Plan Separe entregados (no es utilidad neta).{' '}
+                <InfoHelp label="¿Cómo se calcula?" title="Actividad comercial completada">
+                  Suma las ventas presenciales y el valor total de los apartados de Plan Separe que
+                  ya fueron entregados en el período. No incluye reservas pendientes ni representa
+                  ganancia neta.
+                </InfoHelp>
               </div>
             </div>
 
@@ -464,7 +472,7 @@ export function AnaliticasPage() {
                     : 'entregas'}
                 </span>
                 <span className="cell-subtext-inline">
-                  Solo estado ENTREGADO por fecha de entrega
+                  Apartados ya entregados en el período
                 </span>
               </div>
             </div>
@@ -497,7 +505,7 @@ export function AnaliticasPage() {
                 </span>
               </div>
               <div className="kpi-footnote">
-                Promedio por operación comercial completada en el período.
+                Promedio por operación completada.
               </div>
             </div>
 
@@ -521,9 +529,9 @@ export function AnaliticasPage() {
             <div className="panel-card">
               <div className="card-header-row">
                 <div>
-                  <h3>Evolución diaria de actividad comercial</h3>
+                  <h3>Evolución diaria</h3>
                   <p className="card-subtitle">
-                    Desglose diario de ventas presenciales y Plan Separe entregados ({dashboard.periodo.etiqueta}).
+                    Ventas directas y Plan Separe entregados ({dashboard.periodo.etiqueta}).
                   </p>
                 </div>
               </div>
@@ -535,8 +543,8 @@ export function AnaliticasPage() {
                 <div>
                   <h3>Evolución mensual: actividad vs recaudación</h3>
                   <p className="card-subtitle">
-                    Compara el valor comercial completado frente al dinero efectivamente cobrado en
-                    los últimos {dashboard.evolucionMensual.length} meses.
+                    Actividad comercial frente a dinero cobrado en los últimos{' '}
+                    {dashboard.evolucionMensual.length} meses.
                   </p>
                 </div>
               </div>
@@ -550,8 +558,18 @@ export function AnaliticasPage() {
           <div className="panel-card">
             <div className="card-header-row">
               <div>
-                <h3>Recaudación real y distribución por medio de pago</h3>
-                <p className="card-subtitle">{dashboard.recaudacion.notaMetodologica}</p>
+                <h3>Recaudación y medios de pago</h3>
+                <div className="card-subtitle-row">
+                  <p className="card-subtitle">
+                    Dinero recibido por ventas y abonos de Plan Separe.
+                  </p>
+                  <InfoHelp label="¿Cómo se calcula?" title="Recaudación real en caja">
+                    Suma los cobros registrados por ventas presenciales y abonos de Plan Separe en
+                    caja (efectivo, transferencia y tarjeta). No incluye fondos iniciales de caja ni
+                    genera cobro adicional al entregar un apartado; los egresos manuales se muestran
+                    por separado.
+                  </InfoHelp>
+                </div>
               </div>
               <span className="pill pill-success">
                 Total cobrado: {formatUsd(dashboard.recaudacion.totalCobrado)}
@@ -618,13 +636,23 @@ export function AnaliticasPage() {
           <div className="panel-card">
             <div className="card-header-row">
               <div>
-                <h3>Ranking de productos y variantes comercializadas</h3>
-                <p className="card-subtitle">
-                  Integra únicamente unidades vendidas directamente (
-                  {dashboard.rankingProductos.unidadesVentaDirectaTotal} u.) y unidades entregadas
-                  de Plan Separe ({dashboard.rankingProductos.unidadesPlanSepareEntregadoTotal} u.)
-                  = <strong>{dashboard.rankingProductos.unidadesComercializadasTotal} u.</strong>{' '}
-                  (nunca cuenta reservas activas).
+                <h3>Productos más vendidos</h3>
+                <div className="card-subtitle-row">
+                  <p className="card-subtitle">
+                    <strong>
+                      {formatUnidadesComercializadas(
+                        dashboard.rankingProductos.unidadesComercializadasTotal
+                      )}
+                    </strong>
+                  </p>
+                  <InfoHelp label="¿Cómo se calcula?" title="Criterio del ranking">
+                    Incluye únicamente mercancía vendida directamente o entregada al completar un
+                    Plan Separe. No cuenta unidades que siguen reservadas en apartados activos.
+                  </InfoHelp>
+                </div>
+                <p className="table-subtext" style={{ marginTop: '0.15rem' }}>
+                  Ventas directas: {dashboard.rankingProductos.unidadesVentaDirectaTotal} · Plan
+                  Separe entregados: {dashboard.rankingProductos.unidadesPlanSepareEntregadoTotal}
                 </p>
               </div>
 
@@ -747,11 +775,11 @@ export function AnaliticasPage() {
             <div className="panel-card ps-snapshot-card">
               <div className="card-header-row">
                 <div>
-                  <span className="pill pill-warning">Snapshot ACTUAL en tiempo real</span>
-                  <h3 style={{ marginTop: '0.4rem' }}>Estado actual de cartera y reservas</h3>
+                  <span className="pill pill-warning">Estado actual</span>
+                  <h3 style={{ marginTop: '0.4rem' }}>Cartera y reservas actuales</h3>
                   <p className="card-subtitle">
-                    {dashboard.planSepare.snapshotActual.etiquetaAlcance} · Corte:{' '}
-                    {formatDateTime(dashboard.planSepare.snapshotActual.fechaCorte)}
+                    Al corte del {formatDateTime(dashboard.planSepare.snapshotActual.fechaCorte)}{' '}
+                    (no depende del período seleccionado)
                   </p>
                 </div>
               </div>
@@ -779,8 +807,10 @@ export function AnaliticasPage() {
                 </div>
                 <div className="caja-detail-item">
                   <dt>Unidades reservadas actuales</dt>
-                  <dd>{dashboard.planSepare.snapshotActual.unidadesReservadasActuales} u.</dd>
-                  <span className="cell-subtext-inline">Bloqueadas en stock_reservado</span>
+                  <dd>
+                    {formatUnidades(dashboard.planSepare.snapshotActual.unidadesReservadasActuales)}
+                  </dd>
+                  <span className="cell-subtext-inline">En stock reservado</span>
                 </div>
               </dl>
 
@@ -798,10 +828,9 @@ export function AnaliticasPage() {
           <div className="panel-card">
             <div className="card-header-row">
               <div>
-                <h3>Desempeño por empleado (responsable real por operación)</h3>
+                <h3>Desempeño por empleado</h3>
                 <p className="card-subtitle">
-                  Cada venta, abono, apartado creado y entrega se atribuye a quien ejecutó esa
-                  operación en PostgreSQL.
+                  Operaciones atribuidas al responsable que las registró.
                 </p>
               </div>
             </div>
@@ -872,12 +901,20 @@ export function AnaliticasPage() {
           <div className="panel-card">
             <div className="card-header-row">
               <div>
-                <h3>Pérdidas de inventario por daños (unidades físicas)</h3>
-                <p className="card-subtitle">{dashboard.perdidasDanos.notaMetodologica}</p>
+                <h3>Pérdidas de inventario por daños</h3>
+                <div className="card-subtitle-row">
+                  <p className="card-subtitle">Unidades dadas de baja por daño o defecto.</p>
+                  <InfoHelp label="¿Cómo se calcula?" title="Registro de pérdidas por daños">
+                    Muestra únicamente las unidades físicas retiradas por daño o defecto en el
+                    período, sin asignar un valor monetario estimado a precio de venta ni registrarlas
+                    como ventas.
+                  </InfoHelp>
+                </div>
               </div>
               <span className="pill pill-muted">
-                {dashboard.perdidasDanos.totalUnidadesDanadas} u. dadas de baja (
-                {dashboard.perdidasDanos.totalRegistrosBaja} registros)
+                {formatUnidades(dashboard.perdidasDanos.totalUnidadesDanadas)} dadas de baja (
+                {dashboard.perdidasDanos.totalRegistrosBaja}{' '}
+                {dashboard.perdidasDanos.totalRegistrosBaja === 1 ? 'registro' : 'registros'})
               </span>
             </div>
 
@@ -912,7 +949,7 @@ export function AnaliticasPage() {
                         <td>{d.categoriaNombre}</td>
                         <td>{d.registros}</td>
                         <td>
-                          <strong>{d.unidadesDanadas} u.</strong>
+                          <strong>{formatUnidades(d.unidadesDanadas)}</strong>
                         </td>
                       </tr>
                     ))}

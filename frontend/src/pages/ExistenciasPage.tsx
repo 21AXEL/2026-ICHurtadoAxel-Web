@@ -28,30 +28,18 @@ function formatTime(date: Date | null): string {
 
 const MODE_COPY: Record<
   ExistenciasMode,
-  { badge: string; badgeClass: string; title: string; subtitle: string; showPrices: boolean }
+  { title: string; showPrices: boolean }
 > = {
   inventario: {
-    badge: 'Encargado de inventario',
-    badgeClass: 'pill pill-inventory',
-    title: 'Existencias de inventario',
-    subtitle:
-      'Consulta en vivo el stock físico, reservado y disponible de todas las variantes registradas.',
+    title: 'Existencias',
     showPrices: false,
   },
   gerente: {
-    badge: 'Gerente / Dueño',
-    badgeClass: 'pill pill-admin',
-    title: 'Inventario y existencias',
-    subtitle:
-      'Supervisa existencias y movimientos en tiempo real, y registra entradas, correcciones o bajas por daños cuando corresponda.',
+    title: 'Inventario',
     showPrices: true,
   },
   cajero: {
-    badge: 'Cajero · Solo consulta',
-    badgeClass: 'pill pill-cashier',
     title: 'Productos y existencias',
-    subtitle:
-      'Consulta precios vigentes y stock disponible actualizado automáticamente antes de atender a un cliente.',
     showPrices: true,
   },
 };
@@ -106,9 +94,7 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className={copy.badgeClass}>{copy.badge}</span>
           <h2>{copy.title}</h2>
-          <p className="welcome-subtitle">{copy.subtitle}</p>
         </div>
 
         <div className="live-status-bar">
@@ -222,12 +208,8 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
       <section className="panel-card" aria-labelledby="tabla-existencias-titulo">
         <div className="panel-header-row">
           <div>
-            <h2 id="tabla-existencias-titulo">Existencias registradas</h2>
-            <p className="panel-description">
-              {existencias.length}{' '}
-              {existencias.length === 1 ? 'variante encontrada' : 'variantes encontradas'} ·
-              Disponible = Físico − Reservado
-            </p>
+            <h2 id="tabla-existencias-titulo">Existencias ({existencias.length})</h2>
+            <p className="panel-description">Disponible = Físico − Reservado</p>
           </div>
         </div>
 
@@ -275,7 +257,7 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
         </div>
 
         {isInitialLoading ? (
-          <p className="empty-state">Cargando existencias desde el servidor...</p>
+          <p className="empty-state">Cargando existencias...</p>
         ) : existencias.length === 0 ? (
           <p className="empty-state">
             No hay variantes que coincidan con los filtros seleccionados.
@@ -388,12 +370,7 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
         <HistorialMovimientosPanel
           variantes={existencias}
           refreshTrigger={historyRefreshKey}
-          title={
-            mode === 'gerente'
-              ? 'Supervisión de movimientos de inventario'
-              : 'Historial reciente de movimientos'
-          }
-          description="Consulta entradas, correcciones por conteo físico y bajas por daños con fecha, motivo y responsable."
+          title={mode === 'gerente' ? 'Movimientos de inventario' : 'Historial de movimientos'}
         />
       )}
     </div>

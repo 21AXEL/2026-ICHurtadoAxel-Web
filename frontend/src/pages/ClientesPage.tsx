@@ -107,12 +107,7 @@ export function ClientesPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-cashier">Cajero · Directorio comercial</span>
           <h2>Clientes</h2>
-          <p className="welcome-subtitle">
-            Registra y busca compradores para asociarlos a tus ventas presenciales. Las ventas sin
-            cliente específico continúan operando como Consumidor Final.
-          </p>
         </div>
 
         <div className="live-status-bar">
@@ -132,7 +127,7 @@ export function ClientesPage() {
             {isRefreshing ? 'Actualizando...' : 'Actualizar'}
           </button>
           <Link to="/cajero/nueva-venta" className="btn btn-primary btn-sm">
-            Ir a Nueva venta
+            Nueva venta
           </Link>
         </div>
       </div>
@@ -141,12 +136,7 @@ export function ClientesPage() {
         {/* Formulario de registro */}
         <section className="panel-card" aria-labelledby="nuevo-cliente-titulo">
           <div className="panel-header-row">
-            <div>
-              <h2 id="nuevo-cliente-titulo">Registrar nuevo cliente</h2>
-              <p className="panel-description">
-                Guarda los datos básicos del comprador en PostgreSQL para reutilizarlos en ventas.
-              </p>
-            </div>
+            <h2 id="nuevo-cliente-titulo">Nuevo cliente</h2>
           </div>
 
           {createdCliente && (
@@ -168,12 +158,12 @@ export function ClientesPage() {
 
           <form onSubmit={handleSubmit} className="login-form" noValidate>
             <div className="field-group">
-              <label htmlFor="cliente-identificacion">Identificación (cédula, RUC o pasaporte)</label>
+              <label htmlFor="cliente-identificacion">Identificación</label>
               <input
                 id="cliente-identificacion"
                 type="text"
                 maxLength={20}
-                placeholder="Ej. 0801234567"
+                placeholder="Cédula, RUC o pasaporte"
                 value={identificacion}
                 onChange={(e) => setIdentificacion(e.target.value)}
                 disabled={isSubmitting}
@@ -181,7 +171,7 @@ export function ClientesPage() {
                 required
               />
               <span className="field-hint">
-                5 a 20 caracteres alfanuméricos o guiones, sin espacios. No se permiten duplicados.
+                5 a 20 caracteres alfanuméricos o guiones sin espacios.
               </span>
             </div>
 
@@ -225,7 +215,7 @@ export function ClientesPage() {
                   <span>Registrando cliente...</span>
                 </>
               ) : (
-                'Registrar cliente'
+                'Guardar'
               )}
             </button>
           </form>
@@ -234,14 +224,9 @@ export function ClientesPage() {
         {/* Listado y busqueda de clientes */}
         <section className="panel-card" aria-labelledby="directorio-clientes-titulo">
           <div className="panel-header-row">
-            <div>
-              <h2 id="directorio-clientes-titulo">Clientes registrados</h2>
-              <p className="panel-description">
-                {clientes.length}{' '}
-                {clientes.length === 1 ? 'cliente encontrado' : 'clientes encontrados'} ·
-                Consumidor Final permanece disponible automáticamente al cobrar.
-              </p>
-            </div>
+            <h2 id="directorio-clientes-titulo">
+              Clientes registrados ({clientes.length})
+            </h2>
           </div>
 
           {listError && (

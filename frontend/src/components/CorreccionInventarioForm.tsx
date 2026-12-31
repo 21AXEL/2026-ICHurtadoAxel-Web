@@ -153,10 +153,9 @@ export function CorreccionInventarioForm({
 
   return (
     <section className="panel-card" aria-labelledby="form-correccion-titulo">
-      <h2 id="form-correccion-titulo">Registrar corrección por conteo físico</h2>
+      <h2 id="form-correccion-titulo">Corrección por conteo físico</h2>
       <p className="panel-description">
-        Ingresa el stock físico realmente contado en tienda o bodega. El servidor calculará la
-        diferencia y registrará el ajuste con tu usuario autenticado.
+        Ingresa el conteo físico real. No puede ser inferior al stock reservado.
       </p>
 
       {formError && (
@@ -376,7 +375,7 @@ export function CorreccionInventarioForm({
                     <span>Guardando corrección...</span>
                   </>
                 ) : (
-                  'Confirmar y guardar'
+                  'Confirmar'
                 )}
               </button>
               <button
@@ -385,7 +384,7 @@ export function CorreccionInventarioForm({
                 onClick={() => setAwaitingConfirm(false)}
                 disabled={isSubmitting}
               >
-                Volver a editar
+                Editar
               </button>
             </div>
           </div>
@@ -395,7 +394,7 @@ export function CorreccionInventarioForm({
             className="btn btn-primary btn-full"
             disabled={isSubmitting || !selectedVariante || belowReserved || noChange}
           >
-            Revisar y confirmar corrección
+            Revisar corrección
           </button>
         )}
       </form>

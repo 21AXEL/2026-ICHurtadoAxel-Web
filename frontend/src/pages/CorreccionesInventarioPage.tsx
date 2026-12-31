@@ -45,12 +45,7 @@ export function CorreccionesInventarioPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-inventory">Operación de inventario</span>
           <h2>Correcciones de inventario</h2>
-          <p className="welcome-subtitle">
-            Ajusta el stock físico a partir de un conteo real verificado, conservando trazabilidad
-            completa y protegiendo siempre las unidades reservadas.
-          </p>
         </div>
 
         <div className="live-status-bar">
@@ -70,7 +65,7 @@ export function CorreccionesInventarioPage() {
             {isRefreshing ? 'Actualizando...' : 'Actualizar'}
           </button>
           <Link to="/inventario/existencias" className="btn btn-outline btn-sm">
-            ← Volver a existencias
+            Existencias
           </Link>
         </div>
       </div>
@@ -94,13 +89,7 @@ export function CorreccionesInventarioPage() {
 
         <section className="panel-card" aria-labelledby="correcciones-variantes-titulo">
           <div className="panel-header-row">
-            <div>
-              <h2 id="correcciones-variantes-titulo">Variantes activas y stock actual</h2>
-              <p className="panel-description">
-                Selecciona una variante para cargar su stock físico, reservado y disponible en el
-                formulario de conteo.
-              </p>
-            </div>
+            <h2 id="correcciones-variantes-titulo">Variantes activas ({filteredTable.length})</h2>
           </div>
 
           <div className="filter-bar">
@@ -186,8 +175,7 @@ export function CorreccionesInventarioPage() {
         variantes={existencias}
         defaultTipo="AJUSTE_CORRECCION"
         refreshTrigger={historyRefreshKey}
-        title="Historial de correcciones y movimientos"
-        description="Consulta las correcciones por conteo físico o cambia el filtro para ver todos los movimientos."
+        title="Historial de correcciones"
       />
     </div>
   );

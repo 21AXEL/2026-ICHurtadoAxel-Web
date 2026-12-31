@@ -99,12 +99,7 @@ export function CajeroHistorialVentasPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-cashier">Cajero · Mis operaciones</span>
           <h2>Historial de ventas</h2>
-          <p className="welcome-subtitle">
-            Consulta tus ventas registradas, artículos vendidos y comprobantes internos. Solo ves
-            las operaciones asociadas a tu cuenta.
-          </p>
         </div>
 
         <div className="live-status-bar">
@@ -154,13 +149,9 @@ export function CajeroHistorialVentasPage() {
           <div>
             <h2 id="cajero-historial-titulo">
               {scope === 'mi-caja-actual'
-                ? 'Ventas de mi caja actual'
-                : 'Todas mis ventas registradas'}
+                ? `Ventas de mi caja actual (${ventas.length})`
+                : `Mis ventas (${ventas.length})`}
             </h2>
-            <p className="panel-description">
-              {ventas.length}{' '}
-              {ventas.length === 1 ? 'venta encontrada' : 'ventas encontradas'}
-            </p>
           </div>
 
           <div className="tab-bar" role="tablist" aria-label="Filtro de ventas del cajero">

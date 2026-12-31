@@ -46,11 +46,8 @@ export function VentaDetalleCard({
             <span className="pill pill-muted">Comprobante interno · Sin validez tributaria SRI</span>
           </div>
           <h2 id={`venta-detalle-${venta.id}`}>
-            {title ?? `Detalle de venta ${venta.numeroComprobante}`}
+            {title ?? `Venta ${venta.numeroComprobante}`}
           </h2>
-          <p className="panel-description">
-            Cifras verificadas y persistidas por el servidor en la sesión de caja #{venta.sesionCajaId}.
-          </p>
         </div>
         {onClose && (
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import type { CierreMensual } from '../types/cierreMensual';
 import { formatEcuadorDateTime, formatSignedUsd } from '../utils/cierreMensualHelpers';
 import { formatUsd } from '../utils/productPresentation';
+import { formatUnidades } from '../utils/quantityFormat';
+import { InfoHelp } from './InfoHelp';
 
 interface CierreMensualSnapshotDetailProps {
   cierre: CierreMensual;
@@ -44,11 +46,13 @@ export function CierreMensualSnapshotDetail({
           <strong className="kpi-value">{formatUsd(cierre.actividadComercialCompletada)}</strong>
           <div className="kpi-meta-row">
             <span>
-              {cierre.totalOperacionesCompletadas} ops. · {cierre.unidadesComercializadasTotal} u.
+              {cierre.totalOperacionesCompletadas}{' '}
+              {cierre.totalOperacionesCompletadas === 1 ? 'operación' : 'operaciones'} ·{' '}
+              {formatUnidades(cierre.unidadesComercializadasTotal)}
             </span>
           </div>
           <span className="kpi-footnote">
-            Ventas presenciales + Plan Separe entregados (ingreso bruto, no utilidad neta).
+            Ventas presenciales + Plan Separe entregados (no es utilidad neta).
           </span>
         </div>
 
@@ -57,7 +61,8 @@ export function CierreMensualSnapshotDetail({
           <strong className="kpi-value">{formatUsd(cierre.totalVentas)}</strong>
           <div className="kpi-meta-row">
             <span>
-              {cierre.cantidadVentas} ventas · {cierre.unidadesVentaDirecta} u.
+              {cierre.cantidadVentas} {cierre.cantidadVentas === 1 ? 'venta' : 'ventas'} ·{' '}
+              {formatUnidades(cierre.unidadesVentaDirecta)}
             </span>
           </div>
           <span className="kpi-footnote">
@@ -71,7 +76,9 @@ export function CierreMensualSnapshotDetail({
           <strong className="kpi-value">{formatUsd(cierre.totalPlanesEntregados)}</strong>
           <div className="kpi-meta-row">
             <span>
-              {cierre.cantidadPlanesEntregados} entregas · {cierre.unidadesPlanSepareEntregado} u.
+              {cierre.cantidadPlanesEntregados}{' '}
+              {cierre.cantidadPlanesEntregados === 1 ? 'entrega' : 'entregas'} ·{' '}
+              {formatUnidades(cierre.unidadesPlanSepareEntregado)}
             </span>
           </div>
           <span className="kpi-footnote">
@@ -88,7 +95,7 @@ export function CierreMensualSnapshotDetail({
             </span>
           </div>
           <span className="kpi-footnote">
-            Dinero cobrado real en movimientos de caja (sin doble contabilización).
+            Ventas cobradas y abonos de Plan Separe recibidos en el mes.
           </span>
         </div>
       </div>
@@ -98,12 +105,19 @@ export function CierreMensualSnapshotDetail({
         <section className="panel-card cierre-subcard">
           <div className="panel-header-row">
             <div>
-              <h3>Recaudación real por medio de pago</h3>
-              <p className="panel-description">
-                Separación estricta entre ventas presenciales y abonos de Plan Separe.
-              </p>
+              <h3>Recaudación por medio de pago</h3>
+              <div className="card-subtitle-row">
+                <p className="panel-description">
+                  Dinero recibido por ventas y abonos de Plan Separe.
+                </p>
+                <InfoHelp label="¿Cómo se calcula?" title="Recaudación del período">
+                  Suma los cobros registrados por ventas presenciales y abonos de Plan Separe
+                  separados por medio de pago. No incluye fondos iniciales de caja ni duplica cobros
+                  al entregar un apartado.
+                </InfoHelp>
+              </div>
             </div>
-            <span className="pill pill-info">{isFrozen ? 'Snapshot inmutable' : 'Vista previa'}</span>
+            <span className="pill pill-info">{isFrozen ? 'Registro definitivo' : 'Vista previa'}</span>
           </div>
 
           <div className="table-responsive">
@@ -171,18 +185,19 @@ export function CierreMensualSnapshotDetail({
               Egresos manuales en efectivo: <strong>{formatUsd(cierre.totalEgresosEfectivo)}</strong>
             </span>
           </div>
-          {snapshot?.notaRecaudacion && (
-            <p className="cierre-method-note">{snapshot.notaRecaudacion}</p>
-          )}
         </section>
 
         <section className="panel-card cierre-subcard">
           <div className="panel-header-row">
             <div>
               <h3>Meta mensual, caja e inventario</h3>
-              <p className="panel-description">
-                Indicadores gerenciales consolidados del período {cierre.periodoEtiqueta}.
-              </p>
+              <div className="card-subtitle-row">
+                <InfoHelp label="¿Cómo se calcula?" title="Consolidación del cierre">
+                  La meta se evalúa sobre ventas presenciales y Plan Separe entregados (ingreso
+                  bruto, no utilidad neta). Las bajas por daños se reportan únicamente en unidades
+                  físicas.
+                </InfoHelp>
+              </div>
             </div>
           </div>
 
@@ -229,7 +244,7 @@ export function CierreMensualSnapshotDetail({
               </div>
             ) : (
               <p className="cierre-method-note">
-                Sin meta configurada para este período. Cumplimiento: <strong>N/A</strong> (nunca se muestra un 0% ficticio).
+                Sin meta configurada. Cumplimiento: <strong>N/A</strong>.
               </p>
             )}
           </div>
@@ -256,28 +271,25 @@ export function CierreMensualSnapshotDetail({
             </div>
             <div className="cierre-summary-tile">
               <span className="table-subtext">Entradas inventario</span>
-              <strong>+{cierre.unidadesEntradasInventario} u.</strong>
+              <strong>+{formatUnidades(cierre.unidadesEntradasInventario)}</strong>
             </div>
             <div className="cierre-summary-tile">
               <span className="table-subtext">Correcciones netas</span>
               <strong>
                 {cierre.unidadesCorreccionesNetas > 0
-                  ? `+${cierre.unidadesCorreccionesNetas}`
-                  : cierre.unidadesCorreccionesNetas}{' '}
-                u.
+                  ? `+${formatUnidades(cierre.unidadesCorreccionesNetas)}`
+                  : cierre.unidadesCorreccionesNetas < 0
+                    ? `-${formatUnidades(Math.abs(cierre.unidadesCorreccionesNetas))}`
+                    : '0 unidades'}
               </strong>
             </div>
             <div className="cierre-summary-tile cierre-summary-tile-wide">
-              <span className="table-subtext">Bajas por productos dañados (solo unidades físicas)</span>
+              <span className="table-subtext">Bajas por productos dañados</span>
               <strong className={cierre.unidadesBajasDano > 0 ? 'text-danger' : ''}>
-                {cierre.unidadesBajasDano} u.
+                {formatUnidades(cierre.unidadesBajasDano)}
               </strong>
             </div>
           </div>
-
-          {snapshot?.notaActividadComercial && (
-            <p className="cierre-method-note">{snapshot.notaActividadComercial}</p>
-          )}
         </section>
       </div>
 
@@ -393,7 +405,7 @@ export function CierreMensualSnapshotDetail({
                         <th>Categoría</th>
                         <th className="text-right">Venta directa</th>
                         <th className="text-right">Plan Separe entr.</th>
-                        <th className="text-right">Total uds.</th>
+                        <th className="text-right">Total unidades</th>
                         <th className="text-right">Valor bruto</th>
                       </tr>
                     </thead>
@@ -405,10 +417,10 @@ export function CierreMensualSnapshotDetail({
                           </td>
                           <td>{p.categoriaNombre}</td>
                           <td className="text-right">
-                            {p.unidadesVentaDirecta} u. · {formatUsd(p.valorVentaDirecta)}
+                            {formatUnidades(p.unidadesVentaDirecta)} · {formatUsd(p.valorVentaDirecta)}
                           </td>
                           <td className="text-right">
-                            {p.unidadesPlanSepareEntregado} u. · {formatUsd(p.valorPlanSepareEntregado)}
+                            {formatUnidades(p.unidadesPlanSepareEntregado)} · {formatUsd(p.valorPlanSepareEntregado)}
                           </td>
                           <td className="text-right">
                             <strong>{p.unidadesTotales}</strong>
@@ -431,7 +443,7 @@ export function CierreMensualSnapshotDetail({
                           <th>Producto / Opción</th>
                           <th className="text-right">Directa</th>
                           <th className="text-right">Separe entr.</th>
-                          <th className="text-right">Total uds.</th>
+                          <th className="text-right">Total unidades</th>
                           <th className="text-right">Valor USD</th>
                         </tr>
                       </thead>
@@ -446,10 +458,10 @@ export function CierreMensualSnapshotDetail({
                               {v.atributo ? <div className="table-subtext">{v.atributo}</div> : null}
                             </td>
                             <td className="text-right">
-                              {v.unidadesVentaDirecta} u. · {formatUsd(v.valorVentaDirecta)}
+                              {formatUnidades(v.unidadesVentaDirecta)} · {formatUsd(v.valorVentaDirecta)}
                             </td>
                             <td className="text-right">
-                              {v.unidadesPlanSepareEntregado} u. · {formatUsd(v.valorPlanSepareEntregado)}
+                              {formatUnidades(v.unidadesPlanSepareEntregado)} · {formatUsd(v.valorPlanSepareEntregado)}
                             </td>
                             <td className="text-right">
                               <strong>{v.unidadesTotales}</strong>
@@ -563,7 +575,7 @@ export function CierreMensualSnapshotDetail({
                           {b.atributo ? <div className="table-subtext">{b.atributo}</div> : null}
                         </td>
                         <td className="text-right text-danger">
-                          <strong>{b.unidades} u.</strong>
+                          <strong>{formatUnidades(b.unidades)}</strong>
                         </td>
                         <td>{b.motivo}</td>
                         <td>
@@ -576,7 +588,12 @@ export function CierreMensualSnapshotDetail({
                 </table>
               </div>
             )}
-            {snapshot?.notaDanos && <p className="cierre-method-note">{snapshot.notaDanos}</p>}
+            <div style={{ marginTop: '0.6rem' }}>
+              <InfoHelp label="¿Cómo se calcula?" title="Bajas por daños">
+                Muestra únicamente unidades físicas dadas de baja por daño o defecto durante el mes,
+                sin asignarles un valor monetario a precio de venta.
+              </InfoHelp>
+            </div>
           </div>
         )}
       </section>

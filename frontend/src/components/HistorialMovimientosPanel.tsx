@@ -43,8 +43,8 @@ export function HistorialMovimientosPanel({
   variantes,
   defaultTipo = '',
   refreshTrigger = 0,
-  title = 'Historial reciente de movimientos',
-  description = 'Registro auditable de entradas, correcciones por conteo físico y bajas por daños.',
+  title = 'Historial de movimientos',
+  description,
 }: HistorialMovimientosPanelProps) {
   const [tipoFiltro, setTipoFiltro] = useState<TipoAjusteInventario | ''>(defaultTipo);
   const [varianteFiltro, setVarianteFiltro] = useState<string>('');
@@ -75,11 +75,10 @@ export function HistorialMovimientosPanel({
     <section className="panel-card" aria-labelledby="historial-movimientos-titulo">
       <div className="panel-header-row">
         <div>
-          <h2 id="historial-movimientos-titulo">{title}</h2>
-          <p className="panel-description">
-            {description} ({movimientos.length}{' '}
-            {movimientos.length === 1 ? 'movimiento mostrado' : 'movimientos mostrados'})
-          </p>
+          <h2 id="historial-movimientos-titulo">
+            {title} ({movimientos.length})
+          </h2>
+          {description && <p className="panel-description">{description}</p>}
         </div>
 
         <div className="live-status-bar">

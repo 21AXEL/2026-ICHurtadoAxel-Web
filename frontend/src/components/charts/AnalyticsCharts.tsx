@@ -10,6 +10,7 @@ import {
   getGoalStatusDisplay,
 } from '../../utils/analiticasHelpers';
 import { formatUsd } from '../../utils/productPresentation';
+import { formatUnidades } from '../../utils/quantityFormat';
 
 // =============================================================================
 // 1. GRAFICO DE EVOLUCION DIARIA (BARRAS APILADAS: VENTAS + PLAN SEPARE ENTREGADO)
@@ -500,7 +501,7 @@ export function HorizontalRankingBarChart({
 
   const segments = computeRankingBarSegments(items);
   const formatPrimary = (val: number) =>
-    metric === 'valor' ? formatUsd(val) : `${val} u.`;
+    metric === 'valor' ? formatUsd(val) : formatUnidades(val);
 
   return (
     <div className="chart-wrapper">

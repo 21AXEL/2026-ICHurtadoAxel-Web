@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { InfoHelp } from '../components/InfoHelp';
 import { GoalProgressBar } from '../components/charts/AnalyticsCharts';
 import { ApiError } from '../services/apiClient';
 import {
@@ -192,17 +193,15 @@ export function MetasPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-admin">Gerente / Dueño · Metas</span>
-          <h2>Metas mensuales de actividad comercial</h2>
+          <h2>Metas mensuales</h2>
           <p className="welcome-subtitle">
-            Define y supervisa objetivos mensuales comparados contra la actividad comercial
-            completada (ventas presenciales + Plan Separe entregados, sin sumar abonos dos veces).
+            Objetivos medidos sobre ventas presenciales y Plan Separe entregados.
           </p>
         </div>
 
         <div className="live-status-bar">
           <Link to="/admin/analiticas" className="secondary-btn" style={{ textDecoration: 'none' }}>
-            Ver dashboard de Analíticas
+            Ver analíticas
           </Link>
           <button
             type="button"
@@ -221,12 +220,7 @@ export function MetasPage() {
       <div className="analytics-two-col">
         <div className="panel-card">
           <div className="card-header-row">
-            <div>
-              <h3>Configurar o actualizar meta</h3>
-              <p className="card-subtitle">
-                Selecciona el período comercial (calendario America/Guayaquil).
-              </p>
-            </div>
+            <h3>Configurar meta</h3>
           </div>
 
           <div className="form-grid-two" style={{ marginTop: '0.85rem' }}>
@@ -280,8 +274,8 @@ export function MetasPage() {
               />
               <span className="field-hint">
                 {metaActual?.metaConfigurada
-                  ? `Meta actual configurada: ${formatUsd(metaActual.montoObjetivo ?? 0)}. Al guardar se actualizará para ${metaActual.periodoEtiqueta}.`
-                  : 'Este mes aún no tiene meta configurada.'}
+                  ? `Meta actual: ${formatUsd(metaActual.montoObjetivo ?? 0)}. Al guardar se actualizará.`
+                  : 'Sin meta configurada para este mes.'}
               </span>
             </div>
 
@@ -304,10 +298,10 @@ export function MetasPage() {
                 disabled={isSaving || isLoadingMeta}
               >
                 {isSaving
-                  ? 'Guardando meta...'
+                  ? 'Guardando...'
                   : metaActual?.metaConfigurada
-                    ? 'Actualizar meta mensual'
-                    : 'Guardar meta mensual'}
+                    ? 'Actualizar meta'
+                    : 'Guardar meta'}
               </button>
             </div>
           </form>
@@ -320,9 +314,13 @@ export function MetasPage() {
               <h3>
                 Progreso real{metaActual ? ` · ${metaActual.periodoEtiqueta}` : ''}
               </h3>
-              <p className="card-subtitle">
-                Base: ventas presenciales del mes + valor de Plan Separe entregados en el mes.
-              </p>
+              <div className="card-subtitle-row">
+                <InfoHelp label="¿Cómo se calcula?" title="Cumplimiento de meta mensual">
+                  Compara el objetivo mensual con la actividad comercial completada del mes (ventas
+                  presenciales más apartados de Plan Separe entregados), evitando sumar los abonos
+                  dos veces.
+                </InfoHelp>
+              </div>
             </div>
             {display && <span className={display.pillClass}>{display.badgeText}</span>}
           </div>
@@ -389,12 +387,7 @@ export function MetasPage() {
       {/* Historial de metas configuradas */}
       <div className="panel-card">
         <div className="card-header-row">
-          <div>
-            <h3>Metas configuradas de otros meses</h3>
-            <p className="card-subtitle">
-              Consulta el cumplimiento histórico y selecciona cualquier mes para editar su objetivo.
-            </p>
-          </div>
+          <h3>Historial de metas ({metasList.length})</h3>
           <select
             className="filter-select-compact"
             value={filterListAnio}

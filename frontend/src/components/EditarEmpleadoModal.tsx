@@ -117,10 +117,6 @@ export function EditarEmpleadoModal({
               </span>
             </div>
             <h2 id="modal-editar-emp-titulo">Editar empleado</h2>
-            <p className="modal-subtitle">
-              Solo se actualiza el nombre visible. El usuario, el rol y los registros históricos se
-              conservan sin cambios.
-            </p>
           </div>
           <div className="modal-header-actions">
             <button
@@ -180,7 +176,7 @@ export function EditarEmpleadoModal({
                     <span>Guardando...</span>
                   </>
                 ) : (
-                  'Guardar cambios'
+                  'Guardar'
                 )}
               </button>
               <button

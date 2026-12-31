@@ -150,10 +150,9 @@ export function BajaDanoInventarioForm({
 
   return (
     <section className="panel-card" aria-labelledby="form-baja-titulo">
-      <h2 id="form-baja-titulo">Registrar baja por producto dañado</h2>
+      <h2 id="form-baja-titulo">Registrar baja por daño</h2>
       <p className="panel-description">
-        Descuenta únicamente unidades disponibles por daño o defecto sin contabilizarlas como ventas.
-        Las unidades reservadas en Plan Separe permanecen protegidas.
+        Descuenta únicamente stock disponible (no se registra como venta ni afecta reservas).
       </p>
 
       {formError && (
@@ -372,7 +371,7 @@ export function BajaDanoInventarioForm({
                     <span>Registrando baja...</span>
                   </>
                 ) : (
-                  'Confirmar baja por daño'
+                  'Confirmar baja'
                 )}
               </button>
               <button
@@ -381,7 +380,7 @@ export function BajaDanoInventarioForm({
                 onClick={() => setAwaitingConfirm(false)}
                 disabled={isSubmitting}
               >
-                Volver a editar
+                Editar
               </button>
             </div>
           </div>
@@ -391,7 +390,7 @@ export function BajaDanoInventarioForm({
             className="btn btn-primary btn-full"
             disabled={isSubmitting || !selectedVariante || noAvailableStock || exceedsAvailable}
           >
-            Revisar y confirmar baja
+            Revisar baja
           </button>
         )}
       </form>

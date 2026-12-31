@@ -2,9 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../services/apiClient';
 import {
-  BCRYPT_MAX_UTF8_BYTES,
   formatUsuarioError,
-  getUtf8ByteLength,
   restablecerPasswordEmpleado,
   validatePasswordForBCrypt,
 } from '../services/usuarioService';
@@ -34,7 +32,6 @@ export function RestablecerPasswordModal({
 
   const empleadoId = empleado?.id ?? null;
   const isDirty = nuevaPassword.length > 0 || confirmarPassword.length > 0;
-  const utf8Bytes = getUtf8ByteLength(nuevaPassword);
 
   const clearSensitiveFields = useCallback(() => {
     setNuevaPassword('');
@@ -159,11 +156,9 @@ export function RestablecerPasswordModal({
 
         <div className="modal-body">
           <div className="alert alert-warning" role="status">
-            <strong>Aviso de seguridad:</strong> La contraseña anterior dejará de funcionar de
-            inmediato para nuevos inicios de sesión. Sin embargo, el restablecimiento{' '}
-            <strong>no revoca automáticamente</strong> un JWT ya emitido mientras el empleado siga
-            activo; si necesitas cortar una sesión abierta al instante, desactiva temporalmente la
-            cuenta.
+            <strong>Aviso de seguridad:</strong> La contraseña anterior dejará de funcionar en
+            nuevos inicios de sesión. Si el empleado tiene una sesión abierta, desactiva
+            temporalmente la cuenta para cortar su acceso de inmediato.
           </div>
 
           {formError && (
@@ -210,11 +205,7 @@ export function RestablecerPasswordModal({
                   )}
                 </button>
               </div>
-              <span className="field-hint">
-                Mínimo 8 caracteres y máximo {BCRYPT_MAX_UTF8_BYTES} bytes UTF-8 ({utf8Bytes}/
-                {BCRYPT_MAX_UTF8_BYTES} bytes). Se almacena con hash BCrypt y nunca se conserva en el
-                navegador.
-              </span>
+              <span className="field-hint">Mínimo 8 caracteres.</span>
             </div>
 
             <div className="field-group">
@@ -263,7 +254,7 @@ export function RestablecerPasswordModal({
                     <span>Actualizando contraseña...</span>
                   </>
                 ) : (
-                  'Establecer nueva contraseña'
+                  'Guardar contraseña'
                 )}
               </button>
               <button

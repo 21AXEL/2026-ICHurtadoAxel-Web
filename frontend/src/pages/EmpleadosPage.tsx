@@ -5,10 +5,8 @@ import { EstadoEmpleadoModal } from '../components/EstadoEmpleadoModal';
 import { RestablecerPasswordModal } from '../components/RestablecerPasswordModal';
 import { ApiError } from '../services/apiClient';
 import {
-  BCRYPT_MAX_UTF8_BYTES,
   crearEmpleado,
   formatUsuarioError,
-  getUtf8ByteLength,
   listarUsuarios,
   validatePasswordForBCrypt,
 } from '../services/usuarioService';
@@ -255,18 +253,11 @@ export function EmpleadosPage() {
     void cargarUsuarios(true);
   };
 
-  const createPwdBytes = getUtf8ByteLength(password);
-
   return (
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-admin">Administración de personal</span>
           <h2>Gestión de empleados</h2>
-          <p className="welcome-subtitle">
-            Registra cuentas operativas, edita nombres, activa o desactiva accesos y restablece
-            contraseñas temporales sin eliminar registros históricos.
-          </p>
         </div>
 
         <div className="live-status-bar">
@@ -290,11 +281,7 @@ export function EmpleadosPage() {
 
       <div className="empleados-grid">
         <section className="panel-card" aria-labelledby="form-empleado-titulo">
-          <h2 id="form-empleado-titulo">Registrar nuevo empleado</h2>
-          <p className="panel-description">
-            Solo se pueden asignar los roles operativos <strong>Cajero</strong> o{' '}
-            <strong>Encargado de inventario</strong>.
-          </p>
+          <h2 id="form-empleado-titulo">Nuevo empleado</h2>
 
           {formError && (
             <div className="alert alert-error" role="alert">
@@ -380,9 +367,7 @@ export function EmpleadosPage() {
                   )}
                 </button>
               </div>
-              <span className="field-hint">
-                Mínimo 8 caracteres · {createPwdBytes}/{BCRYPT_MAX_UTF8_BYTES} bytes UTF-8.
-              </span>
+              <span className="field-hint">Mínimo 8 caracteres.</span>
             </div>
 
             <div className="field-group">
@@ -405,10 +390,10 @@ export function EmpleadosPage() {
               {isSubmitting ? (
                 <>
                   <span className="spinner" aria-hidden="true" />
-                  <span>Registrando empleado...</span>
+                  <span>Creando...</span>
                 </>
               ) : (
-                'Crear cuenta de empleado'
+                'Crear empleado'
               )}
             </button>
           </form>
@@ -416,14 +401,7 @@ export function EmpleadosPage() {
 
         <section className="panel-card" aria-labelledby="lista-empleados-titulo">
           <div className="panel-header-row">
-            <div>
-              <h2 id="lista-empleados-titulo">Cuentas registradas</h2>
-              <p className="panel-description">
-                {usuarios.length}{' '}
-                {usuarios.length === 1 ? 'usuario registrado' : 'usuarios registrados'} · La cuenta
-                de Gerente / Dueño permanece protegida.
-              </p>
-            </div>
+            <h2 id="lista-empleados-titulo">Cuentas registradas ({usuarios.length})</h2>
           </div>
 
           {actionSuccessMessage && (

@@ -507,12 +507,7 @@ export function MiCajaPage() {
     <div className="panel-page">
       <div className="page-header-row">
         <div className="page-header">
-          <span className="pill pill-cashier">Cajero · Turno y arqueo de caja</span>
           <h2>Mi caja</h2>
-          <p className="welcome-subtitle">
-            Controla tu turno de caja en vivo, realiza el arqueo físico por denominaciones USD y
-            confirma el cierre definitivo de tu sesión.
-          </p>
         </div>
 
         <div className="live-status-bar">
@@ -536,9 +531,6 @@ export function MiCajaPage() {
               Nueva venta
             </Link>
           )}
-          <Link to="/cajero" className="btn btn-outline btn-sm">
-            ← Inicio
-          </Link>
         </div>
       </div>
 
@@ -683,7 +675,7 @@ export function MiCajaPage() {
                 </div>
               </dl>
             ) : (
-              <p className="empty-state">Calculando resumen financiero desde el servidor...</p>
+              <p className="empty-state">Cargando resumen financiero...</p>
             )}
           </section>
 
@@ -691,11 +683,10 @@ export function MiCajaPage() {
           <section className="panel-card" aria-labelledby="arqueo-caja-titulo">
             <div className="panel-header-row">
               <div>
-                <h2 id="arqueo-caja-titulo">Contar dinero de caja</h2>
+                <h2 id="arqueo-caja-titulo">Arqueo y cierre de caja</h2>
                 <p className="panel-description">
-                  Ingresa únicamente los billetes y monedas USD físicos que hay en tu gaveta. Los
-                  cobros por transferencia y tarjeta no se suman al efectivo esperado ni al arqueo
-                  físico.
+                  Cuenta solo el efectivo físico en gaveta. Transferencias y tarjetas no ingresan al
+                  arqueo.
                 </p>
               </div>
               {closeStep === 'edit' && (
@@ -734,7 +725,7 @@ export function MiCajaPage() {
               <div className="alert alert-warning" role="alert">
                 <strong>El resumen de la caja cambió durante la revisión:</strong>{' '}
                 {staleWarning ??
-                  `El efectivo esperado actualizado por el servidor ahora es ${
+                  `El efectivo esperado actualizado ahora es ${
                     resumenFinanciero
                       ? formatUsd(resumenFinanciero.totalEfectivoEsperado)
                       : '—'
@@ -774,7 +765,7 @@ export function MiCajaPage() {
             {resumenFinanciero && (
               <div className="venta-totals-summary" aria-live="polite">
                 <div className="venta-total-box">
-                  <small>Efectivo esperado (servidor)</small>
+                  <small>Efectivo esperado</small>
                   <strong>{formatUsd(resumenFinanciero.totalEfectivoEsperado)}</strong>
                 </div>
                 <div className="venta-total-box">
@@ -901,8 +892,7 @@ export function MiCajaPage() {
                     disabled={isClosing || uncertainClose}
                   />
                   <span className="field-hint">
-                    Máximo 1000 caracteres. Recomendado detallar el motivo si existe faltante o
-                    sobrante.
+                    Recomendado si existe faltante o sobrante.
                   </span>
                 </div>
 
@@ -916,7 +906,7 @@ export function MiCajaPage() {
                     arqueoCalc.hasInvalidQuantity
                   }
                 >
-                  Revisar arqueo y preparar cierre
+                  Revisar cierre
                 </button>
               </form>
             ) : (
@@ -999,7 +989,7 @@ export function MiCajaPage() {
                         <span>Cerrando caja...</span>
                       </>
                     ) : (
-                      'Confirmar cierre definitivo'
+                      'Cerrar caja'
                     )}
                   </button>
                   <button
@@ -1012,7 +1002,7 @@ export function MiCajaPage() {
                     }}
                     disabled={isClosing}
                   >
-                    Volver a editar sin perder cantidades
+                    Volver a editar
                   </button>
                 </div>
               </div>
@@ -1025,9 +1015,8 @@ export function MiCajaPage() {
           <span className="pill pill-muted">Sin caja abierta</span>
           <h2 id="abrir-caja-titulo">Abrir caja</h2>
           <p className="panel-description">
-            Actualmente no tienes una sesión de caja abierta. Registra el fondo inicial en USD para
-            iniciar tu turno como <strong>{user?.nombreCompleto}</strong>. Mientras tu caja esté
-            cerrada no podrás registrar nuevas ventas.
+            Registra el fondo inicial en USD para abrir tu turno. Mientras la caja esté cerrada no
+            podrás registrar ventas ni abonos.
           </p>
 
           {openError && (
@@ -1053,7 +1042,7 @@ export function MiCajaPage() {
                 required
               />
               <span className="field-hint">
-                Ingresa un monto mayor o igual a 0.00 con máximo dos decimales (usa punto decimal).
+                Monto en USD con máximo dos decimales (ej. 50.00).
               </span>
             </div>
 
@@ -1081,7 +1070,7 @@ export function MiCajaPage() {
                         <span>Abriendo caja...</span>
                       </>
                     ) : (
-                      'Confirmar y abrir turno'
+                      'Confirmar apertura'
                     )}
                   </button>
                   <button
@@ -1090,7 +1079,7 @@ export function MiCajaPage() {
                     onClick={() => setAwaitingOpenConfirm(false)}
                     disabled={isOpening}
                   >
-                    Volver a editar
+                    Editar
                   </button>
                 </div>
               </div>
@@ -1125,14 +1114,7 @@ export function MiCajaPage() {
       {/* HISTORIAL DE SESIONES PROPIAS */}
       <section className="panel-card" aria-labelledby="mis-sesiones-titulo">
         <div className="panel-header-row">
-          <div>
-            <h2 id="mis-sesiones-titulo">Historial de mis sesiones de caja</h2>
-            <p className="panel-description">
-              {misSesiones.length}{' '}
-              {misSesiones.length === 1 ? 'sesión registrada' : 'sesiones registradas'} bajo tu
-              usuario.
-            </p>
-          </div>
+          <h2 id="mis-sesiones-titulo">Mis sesiones de caja ({misSesiones.length})</h2>
         </div>
 
         {isInitialLoading ? (
