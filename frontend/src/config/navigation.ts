@@ -58,6 +58,7 @@ export const ROLE_NAV_ITEMS: Record<RolUsuario, NavItem[]> = {
       label: 'Cierre mensual e informes',
       to: '/admin/cierre-mensual',
       description: 'Consolidación mensual del negocio y emisión de informes internos en PDF.',
+      implemented: true,
     },
   ],
   CAJERO: [

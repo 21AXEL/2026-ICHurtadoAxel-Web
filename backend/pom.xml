@@ -67,6 +67,13 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- Generacion de informes internos PDF (Java 21, MPL 2.0 / LGPL 2.1+) -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>3.0.5</version>
+        </dependency>
+
         <!-- Pruebas modulares Spring Boot 4 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

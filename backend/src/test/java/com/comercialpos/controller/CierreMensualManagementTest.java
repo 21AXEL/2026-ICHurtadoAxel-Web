@@ -25,10 +25,13 @@ import com.comercialpos.security.OriginValidationFilter;
 import com.comercialpos.security.SecurityConfig;
 import com.comercialpos.service.CierreMensualService;
 import com.comercialpos.service.CierreMensualTransactionExecutor;
+import com.comercialpos.service.PdfInformeService;
 import com.comercialpos.service.PeriodoMensualGuard;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openpdf.text.pdf.PdfReader;
+import org.openpdf.text.pdf.parser.PdfTextExtractor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -39,9 +42,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -49,12 +54,16 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -69,6 +78,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         PeriodoMensualGuard.class,
         CierreMensualTransactionExecutor.class,
         CierreMensualService.class,
+        PdfInformeService.class,
         GlobalExceptionHandler.class,
         CierreMensualManagementTest.JwtPropsConfig.class
 })
@@ -267,6 +277,136 @@ class CierreMensualManagementTest {
                 .andExpect(jsonPath("$.detalleSnapshot.estadoMetaTexto").value("Sin meta configurada"))
                 .andExpect(jsonPath("$.detalleSnapshot.leyendaDocumentoInterno")
                         .value("INFORME INTERNO — SIN VALIDEZ TRIBUTARIA SRI"));
+    }
+
+    @Test
+    void descargarPdfRespetaRbac404EncabezadosYEsSoloLecturaDesdeSnapshot() throws Exception {
+        // 1. Sin autenticacion -> 401
+        mockMvc.perform(get("/api/cierres-mensuales/10/pdf"))
+                .andExpect(status().isUnauthorized());
+
+        // 2. Cajero e Inventario -> 403
+        mockMvc.perform(withSession(get("/api/cierres-mensuales/10/pdf"), cajero, TAB_CAJERO))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(withSession(get("/api/cierres-mensuales/10/pdf"), invUser, TAB_INV))
+                .andExpect(status().isForbidden());
+
+        // 3. Cierre inexistente -> 404 JSON limpio
+        when(cierreMensualRepository.findWithUsuarioById(999L)).thenReturn(Optional.empty());
+        mockMvc.perform(withSession(
+                        get("/api/cierres-mensuales/999/pdf").accept(MediaType.APPLICATION_PDF, MediaType.APPLICATION_JSON),
+                        admin, TAB_ADMIN))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(404));
+
+        // 4. Cierre existente -> 200 application/pdf, headers seguros, sin consultas operativas ni escrituras
+        CierreMensual cierre = buildCierreEntity(10L, "CM-202611-0001", admin);
+        when(cierreMensualRepository.findWithUsuarioById(10L)).thenReturn(Optional.of(cierre));
+
+        MvcResult res1 = mockMvc.perform(withSession(get("/api/cierres-mensuales/10/pdf"), admin, TAB_ADMIN))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
+                        org.hamcrest.Matchers.containsString("attachment")))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
+                        org.hamcrest.Matchers.containsString("ComercialPOS-CM-202611-0001.pdf")))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andReturn();
+
+        byte[] pdfBytes1 = res1.getResponse().getContentAsByteArray();
+        assertThat(res1.getResponse().getContentLength()).isEqualTo(pdfBytes1.length);
+        assertThat(new String(pdfBytes1, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+
+        try (PdfReader reader = new PdfReader(pdfBytes1)) {
+            String text = new PdfTextExtractor(reader).getTextFromPage(1);
+            assertThat(text).contains("CM-202611-0001");
+            assertThat(text).contains("Noviembre 2026");
+            assertThat(text).contains("INFORME INTERNO — SIN VALIDEZ TRIBUTARIA SRI");
+            assertThat(text).contains("Sin meta configurada");
+        }
+
+        // 5. Descarga repetida funciona igual y no persiste ni consulta tablas operativas
+        MvcResult res2 = mockMvc.perform(withSession(get("/api/cierres-mensuales/10/pdf"), admin, TAB_ADMIN))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andReturn();
+        assertThat(res2.getResponse().getContentAsByteArray().length).isGreaterThan(1000);
+
+        verify(cierreMensualRepository, never()).save(any());
+        verify(cierreMensualRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(
+                ventaRepository,
+                detalleVentaRepository,
+                planSepareRepository,
+                detallePlanSepareRepository,
+                abonoPlanSepareRepository,
+                movimientoCajaRepository,
+                sesionCajaRepository,
+                ajusteInventarioRepository,
+                metaMensualRepository
+        );
+    }
+
+    private CierreMensual buildCierreEntity(Long id, String numeroInforme, Usuario responsable) {
+        CierreMensual c = new CierreMensual();
+        c.setId(id);
+        c.setNumeroInforme(numeroInforme);
+        c.setAnio((short) 2026);
+        c.setMes((short) 11);
+        c.setZonaHoraria("America/Guayaquil");
+        c.setUsuarioCierre(responsable);
+        c.setFechaCierre(OffsetDateTime.of(2026, 12, 1, 10, 0, 0, 0, ZoneOffset.ofHours(-5)));
+        c.setCantidadVentas(1);
+        c.setTotalVentas(new BigDecimal("50.00"));
+        c.setCantidadPlanesEntregados(0);
+        c.setTotalPlanesEntregados(new BigDecimal("0.00"));
+        c.setActividadComercialCompletada(new BigDecimal("50.00"));
+        c.setTotalOperacionesCompletadas(1);
+        c.setTotalVentasEfectivo(new BigDecimal("50.00"));
+        c.setTotalVentasTransferencia(new BigDecimal("0.00"));
+        c.setTotalVentasTarjeta(new BigDecimal("0.00"));
+        c.setCantidadAbonos(0);
+        c.setTotalAbonos(new BigDecimal("0.00"));
+        c.setTotalAbonosEfectivo(new BigDecimal("0.00"));
+        c.setTotalAbonosTransferencia(new BigDecimal("0.00"));
+        c.setTotalAbonosTarjeta(new BigDecimal("0.00"));
+        c.setTotalRecaudado(new BigDecimal("50.00"));
+        c.setTotalRecaudadoEfectivo(new BigDecimal("50.00"));
+        c.setTotalRecaudadoTransferencia(new BigDecimal("0.00"));
+        c.setTotalRecaudadoTarjeta(new BigDecimal("0.00"));
+        c.setTotalEgresosEfectivo(new BigDecimal("0.00"));
+        c.setPlanesCreadosPeriodo(0);
+        c.setValorPlanesCreadosPeriodo(new BigDecimal("0.00"));
+        c.setUnidadesVentaDirecta(2);
+        c.setUnidadesPlanSepareEntregado(0);
+        c.setUnidadesComercializadasTotal(2);
+        c.setSesionesCajaCerradas(1);
+        c.setDiferenciaArqueosAcumulada(new BigDecimal("0.00"));
+        c.setUnidadesEntradasInventario(10);
+        c.setUnidadesCorreccionesNetas(0);
+        c.setUnidadesBajasDano(0);
+        c.setMetaMensualObjetivo(null);
+        c.setPorcentajeCumplimientoMeta(null);
+        c.setObservacion("Observación congelada del snapshot");
+        c.setResumenDetalleJson("""
+                {
+                  "leyendaDocumentoInterno": "INFORME INTERNO — SIN VALIDEZ TRIBUTARIA SRI",
+                  "notaActividadComercial": "Métrica comercial operativa.",
+                  "notaRecaudacion": "Recaudación real sin doble conteo.",
+                  "notaDanos": "Bajas en unidades físicas.",
+                  "estadoMetaTexto": "Sin meta configurada",
+                  "cajeros": [],
+                  "rankingProductos": [],
+                  "rankingVariantes": [],
+                  "detalleBajasDanos": [],
+                  "sesionesCajaCerradas": []
+                }
+                """);
+        return c;
     }
 
     private Usuario buildUser(Long id, String username, String nombre, RolUsuario rol, boolean activo) {

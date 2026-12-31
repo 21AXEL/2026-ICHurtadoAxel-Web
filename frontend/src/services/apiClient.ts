@@ -146,3 +146,114 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
 
   return (await response.json()) as T;
 }
+
+export interface BinaryDownloadResponse {
+  blob: Blob;
+  filename: string | null;
+  contentType: string;
+}
+
+interface BinaryRequestOptions {
+  requiresAuth?: boolean;
+  notifyOnUnauthorized?: boolean;
+  signal?: AbortSignal;
+  accept?: string;
+}
+
+export function extractFilenameFromContentDisposition(headerValue: string | null): string | null {
+  if (!headerValue) {
+    return null;
+  }
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(headerValue);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''));
+    } catch {
+      return utf8Match[1].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  const asciiMatch = /filename="?([^";]+)"?/i.exec(headerValue);
+  if (asciiMatch?.[1]) {
+    return asciiMatch[1].trim();
+  }
+  return null;
+}
+
+async function parseErrorMessageFromResponse(response: Response, fallback: string): Promise<string> {
+  try {
+    const errorBlob = await response.blob();
+    const rawText = await errorBlob.text();
+    if (!rawText.trim()) {
+      return fallback;
+    }
+    const parsed = JSON.parse(rawText) as Partial<ApiErrorResponse>;
+    if (parsed.message && typeof parsed.message === 'string') {
+      return parsed.message;
+    }
+  } catch {
+    // Ignorar si el cuerpo no es JSON valido
+  }
+  return fallback;
+}
+
+/**
+ * Descarga un archivo binario autenticado conservando cookies HttpOnly y X-Tab-Id
+ * para las sesiones independientes por pestana. Maneja errores JSON recibidos como Blob.
+ */
+export async function apiDownloadBlob(
+  endpoint: string,
+  options: BinaryRequestOptions = {}
+): Promise<BinaryDownloadResponse> {
+  const {
+    requiresAuth = true,
+    notifyOnUnauthorized = true,
+    signal,
+    accept = 'application/pdf, application/json',
+  } = options;
+
+  const tabId = getCurrentTabId();
+  let response: Response;
+  try {
+    response = await fetch(`/api${endpoint}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        Accept: accept,
+        [TAB_ID_HEADER_NAME]: tabId,
+      },
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError(0, 'No se pudo conectar con el servidor de ComercialPOS.');
+  }
+
+  if (response.status === 401) {
+    const errorMessage = await parseErrorMessageFromResponse(
+      response,
+      'Credenciales inválidas o sesión expirada.'
+    );
+    if (requiresAuth && notifyOnUnauthorized) {
+      unauthorizedHandler?.('Tu sesión ha expirado o dejó de ser válida. Inicia sesión nuevamente.');
+    }
+    throw new ApiError(401, errorMessage);
+  }
+
+  if (!response.ok) {
+    const errorMessage = await parseErrorMessageFromResponse(
+      response,
+      'Ocurrió un error al descargar el archivo solicitado.'
+    );
+    throw new ApiError(response.status, errorMessage);
+  }
+
+  const blob = await response.blob();
+  const contentType = response.headers.get('Content-Type') ?? blob.type ?? 'application/octet-stream';
+  const filename = extractFilenameFromContentDisposition(
+    response.headers.get('Content-Disposition')
+  );
+
+  return { blob, filename, contentType };
+}

@@ -32,6 +32,7 @@ import com.comercialpos.repository.ProductoRepository;
 import com.comercialpos.repository.UsuarioRepository;
 import com.comercialpos.repository.VarianteProductoRepository;
 import com.comercialpos.security.AuthenticatedUser;
+import com.comercialpos.security.JwtService;
 import com.comercialpos.service.CajaService;
 import com.comercialpos.service.CierreMensualService;
 import com.comercialpos.service.CierreMensualTransactionExecutor;
@@ -42,6 +43,8 @@ import com.comercialpos.service.PlanSepareService;
 import com.comercialpos.service.VentaService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.openpdf.text.pdf.PdfReader;
+import org.openpdf.text.pdf.parser.PdfTextExtractor;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -49,6 +52,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -308,6 +316,112 @@ class CierreMensualPostgresIT {
             assertThat(cierreDic.metaMensualObjetivo()).isNull();
             assertThat(cierreDic.porcentajeCumplimientoMeta()).isNull();
             assertThat(cierreDic.detalleSnapshot().estadoMetaTexto()).isEqualTo("Sin meta configurada");
+
+            // =================================================================
+            // FASE 9C.9B: DESCARGA HTTP REAL DE INFORMES PDF DESDE SNAPSHOT INMUTABLE
+            // =================================================================
+            JwtService jwtService = ctx.getBean(JwtService.class);
+            String port = ctx.getEnvironment().getProperty("local.server.port");
+            String baseUrl = "http://127.0.0.1:" + port;
+            String tabAdmin = "11111111111111111111111111111111";
+            String tabCajero = "22222222222222222222222222222222";
+            String adminCookie = "COMERCIALPOS_AUTH_" + tabAdmin + "=" + jwtService.generateToken(admin);
+            String cajeroCookie = "COMERCIALPOS_AUTH_" + tabCajero + "=" + jwtService.generateToken(cajeroA);
+
+            HttpClient http = HttpClient.newHttpClient();
+
+            // 1. Sin autenticacion -> 401
+            HttpResponse<byte[]> r401 = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/cierres-mensuales/" + cierreNov.id() + "/pdf")).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray()
+            );
+            assertThat(r401.statusCode()).isEqualTo(401);
+
+            // 2. Cajero -> 403
+            HttpResponse<byte[]> r403 = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/cierres-mensuales/" + cierreNov.id() + "/pdf"))
+                            .header("X-Tab-Id", tabCajero)
+                            .header("Cookie", cajeroCookie)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray()
+            );
+            assertThat(r403.statusCode()).isEqualTo(403);
+
+            // 3. Cierre inexistente -> 404
+            HttpResponse<byte[]> r404 = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/cierres-mensuales/99999/pdf"))
+                            .header("X-Tab-Id", tabAdmin)
+                            .header("Cookie", adminCookie)
+                            .header("Accept", "application/pdf, application/json")
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray()
+            );
+            assertThat(r404.statusCode()).isEqualTo(404);
+
+            // 4. Descarga de cierreNov (despues de renombrar el producto en catalogo) -> inmutabilidad verificada
+            HttpRequest reqNov = HttpRequest.newBuilder(URI.create(baseUrl + "/api/cierres-mensuales/" + cierreNov.id() + "/pdf"))
+                    .header("X-Tab-Id", tabAdmin)
+                    .header("Cookie", adminCookie)
+                    .GET().build();
+            HttpResponse<byte[]> rNov1 = http.send(reqNov, HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(rNov1.statusCode()).isEqualTo(200);
+            assertThat(rNov1.headers().firstValue("Content-Type").orElse("")).contains("application/pdf");
+            assertThat(rNov1.headers().firstValue("Content-Disposition").orElse(""))
+                    .contains("attachment")
+                    .contains("ComercialPOS-CM-202611-0001.pdf");
+            assertThat(rNov1.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+            assertThat(new String(rNov1.body(), 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+
+            String textNov1 = extractPdfText(rNov1.body());
+            assertThat(textNov1).contains("CM-202611-0001");
+            assertThat(textNov1).contains("Noviembre 2026");
+            assertThat(textNov1).contains("INFORME INTERNO — SIN VALIDEZ TRIBUTARIA SRI");
+            assertThat(textNov1).contains("Zapato Clásico");
+            assertThat(textNov1).doesNotContain("Zapato Renombrado Futuro");
+            assertThat(textNov1).contains("$50.00");
+            assertThat(textNov1).contains("$150.00");
+            assertThat(textNov1).contains("$100.00");
+            assertThat(textNov1).contains("50.00%");
+            assertThat(textNov1).contains("Suela despegada");
+
+            // 5. Descarga repetida sin modificar el cierre persistido
+            HttpResponse<byte[]> rNov2 = http.send(reqNov, HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(rNov2.statusCode()).isEqualTo(200);
+            assertThat(extractPdfText(rNov2.body())).isEqualTo(textNov1);
+            assertThat(cierreRepo.count()).isEqualTo(2);
+
+            // 6. Descarga de cierreDic (sin meta configurada -> PD-09)
+            HttpResponse<byte[]> rDic = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/cierres-mensuales/" + cierreDic.id() + "/pdf"))
+                            .header("X-Tab-Id", tabAdmin)
+                            .header("Cookie", adminCookie)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray()
+            );
+            assertThat(rDic.statusCode()).isEqualTo(200);
+            String textDic = extractPdfText(rDic.body());
+            assertThat(textDic).contains("CM-202612-0002");
+            assertThat(textDic).contains("Diciembre 2026");
+            assertThat(textDic).contains("INFORME INTERNO — SIN VALIDEZ TRIBUTARIA SRI");
+            assertThat(textDic).contains("Sin meta configurada");
+            assertThat(textDic).contains("Cumplimiento: N/A");
+            assertThat(textDic).contains("$175.00");
+            assertThat(textDic).contains("$100.00");
+            assertThat(textDic).contains("$75.00");
+        }
+    }
+
+    private static String extractPdfText(byte[] pdfBytes) throws Exception {
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            assertThat(reader.getNumberOfPages()).isGreaterThanOrEqualTo(1);
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 1; i <= reader.getNumberOfPages(); i++) {
+                String page = extractor.getTextFromPage(i);
+                assertThat(page).isNotBlank();
+                sb.append(page).append('\n');
+            }
+            return sb.toString();
         }
     }
 }

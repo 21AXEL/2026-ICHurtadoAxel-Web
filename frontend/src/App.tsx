@@ -9,6 +9,7 @@ import { BajasDanosInventarioPage } from './pages/BajasDanosInventarioPage';
 import { CajeroHistorialVentasPage } from './pages/CajeroHistorialVentasPage';
 import { CajeroProductosPage } from './pages/CajeroProductosPage';
 import { CatalogoPage } from './pages/CatalogoPage';
+import { CierreMensualPage } from './pages/CierreMensualPage';
 import { ClientesPage } from './pages/ClientesPage';
 import { ConsultaProductosPage } from './pages/ConsultaProductosPage';
 import { CorreccionesInventarioPage } from './pages/CorreccionesInventarioPage';
@@ -19,7 +20,6 @@ import { LoginPage } from './pages/LoginPage';
 import { MetasPage } from './pages/MetasPage';
 import { MiCajaPage } from './pages/MiCajaPage';
 import { NuevaVentaPage } from './pages/NuevaVentaPage';
-import { PendingModulePage } from './pages/PendingModulePage';
 import { PlanSeparePage } from './pages/PlanSeparePage';
 import { RoleHomePage } from './pages/RoleHomePage';
 import { getHomeRouteForRole } from './types/auth';
@@ -58,15 +58,7 @@ function App() {
             <Route path="ventas-caja" element={<AdminVentasCajaPage />} />
             <Route path="analiticas" element={<AnaliticasPage />} />
             <Route path="metas" element={<MetasPage />} />
-            <Route
-              path="cierre-mensual"
-              element={
-                <PendingModulePage
-                  title="Cierre mensual e informes"
-                  description="Consolidación mensual del negocio y emisión de informes internos en PDF."
-                />
-              }
-            />
+            <Route path="cierre-mensual" element={<CierreMensualPage />} />
           </Route>
 
           {/* Panel del Cajero (CAJERO) */}
