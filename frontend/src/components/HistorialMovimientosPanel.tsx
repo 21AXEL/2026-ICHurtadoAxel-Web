@@ -9,6 +9,7 @@ interface HistorialMovimientosPanelProps {
   refreshTrigger?: number;
   title?: string;
   description?: string;
+  compact?: boolean;
 }
 
 const TIPO_BADGE: Record<TipoAjusteInventario, { label: string; className: string }> = {
@@ -45,6 +46,7 @@ export function HistorialMovimientosPanel({
   refreshTrigger = 0,
   title = 'Historial de movimientos',
   description,
+  compact = false,
 }: HistorialMovimientosPanelProps) {
   const [tipoFiltro, setTipoFiltro] = useState<TipoAjusteInventario | ''>(defaultTipo);
   const [varianteFiltro, setVarianteFiltro] = useState<string>('');
@@ -72,12 +74,21 @@ export function HistorialMovimientosPanel({
   }, [refreshTrigger, refreshNow]);
 
   return (
-    <section className="panel-card" aria-labelledby="historial-movimientos-titulo">
-      <div className="panel-header-row">
+    <section
+      className={compact ? 'panel-card avc-panel' : 'panel-card'}
+      aria-labelledby="historial-movimientos-titulo"
+    >
+      <div className={compact ? 'avc-panel-head' : 'panel-header-row'}>
         <div>
-          <h2 id="historial-movimientos-titulo">
-            {title} ({movimientos.length})
-          </h2>
+          {compact ? (
+            <h3 id="historial-movimientos-titulo">
+              {title} ({movimientos.length})
+            </h3>
+          ) : (
+            <h2 id="historial-movimientos-titulo">
+              {title} ({movimientos.length})
+            </h2>
+          )}
           {description && <p className="panel-description">{description}</p>}
         </div>
 
@@ -106,18 +117,46 @@ export function HistorialMovimientosPanel({
         </div>
       )}
 
-      <div className="filter-bar">
-        <input
-          type="search"
-          className="filter-input"
-          placeholder="Buscar por producto, SKU, motivo o responsable..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          aria-label="Buscar en historial de movimientos"
-        />
+      <div className={compact ? 'emp-filter-bar' : 'filter-bar'}>
+        {compact ? (
+          <div className="emp-search-wrap">
+            <svg
+              className="ps-search-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              type="search"
+              className="search-input emp-search-input"
+              placeholder="Buscar por producto, SKU, motivo o responsable..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Buscar en historial de movimientos"
+            />
+          </div>
+        ) : (
+          <input
+            type="search"
+            className="filter-input"
+            placeholder="Buscar por producto, SKU, motivo o responsable..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Buscar en historial de movimientos"
+          />
+        )}
 
         <select
-          className="select-input filter-select"
+          className={compact ? 'select-input emp-filter-select' : 'select-input filter-select'}
           value={tipoFiltro}
           onChange={(e) => setTipoFiltro(e.target.value as TipoAjusteInventario | '')}
           aria-label="Filtrar por tipo de movimiento"
@@ -129,7 +168,7 @@ export function HistorialMovimientosPanel({
         </select>
 
         <select
-          className="select-input filter-select"
+          className={compact ? 'select-input emp-filter-select' : 'select-input filter-select'}
           value={varianteFiltro}
           onChange={(e) => setVarianteFiltro(e.target.value)}
           aria-label="Filtrar por variante"
@@ -143,7 +182,9 @@ export function HistorialMovimientosPanel({
         </select>
 
         <select
-          className="select-input filter-select-compact"
+          className={
+            compact ? 'select-input emp-filter-select' : 'select-input filter-select-compact'
+          }
           value={limite}
           onChange={(e) => setLimite(Number(e.target.value))}
           aria-label="Cantidad de movimientos a mostrar"

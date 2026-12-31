@@ -74,12 +74,12 @@ export function EstadoEmpleadoModal({
       }}
     >
       <div
-        className="modal-dialog"
+        className="modal-dialog emp-modal-sm"
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-estado-emp-titulo"
       >
-        <div className="modal-header">
+        <div className="modal-header mc-modal-header-compact">
           <div className="modal-title-group">
             <div className="modal-meta-row">
               <span className={getRolePillClass(empleado.rol)}>{getRolLabel(empleado.rol)}</span>
@@ -90,9 +90,6 @@ export function EstadoEmpleadoModal({
             <h2 id="modal-estado-emp-titulo">
               {isDeactivating ? 'Desactivar cuenta de empleado' : 'Reactivar cuenta de empleado'}
             </h2>
-            <p className="modal-subtitle">
-              {empleado.nombreCompleto} (<code>@{empleado.username}</code>)
-            </p>
           </div>
           <div className="modal-header-actions">
             <button
@@ -110,15 +107,28 @@ export function EstadoEmpleadoModal({
           </div>
         </div>
 
-        <div className="modal-body">
+        <div className="mc-modal-body-compact">
           {error && (
             <div className="alert alert-error" role="alert">
               {error}
             </div>
           )}
 
+          <dl className="mc-review-grid">
+            <div>
+              <dt>Empleado</dt>
+              <dd>{empleado.nombreCompleto}</dd>
+            </div>
+            <div>
+              <dt>Usuario</dt>
+              <dd>
+                <code>@{empleado.username}</code>
+              </dd>
+            </div>
+          </dl>
+
           {isDeactivating ? (
-            <div className="alert alert-warning" role="status">
+            <div className="alert alert-warning ps-compact-alert" role="status">
               <strong>Confirmación requerida:</strong> Al desactivar esta cuenta,{' '}
               <strong>{empleado.nombreCompleto}</strong> perderá inmediatamente el acceso al
               sistema: no podrá iniciar sesión y cualquier sesión abierta será rechazada en su
@@ -142,37 +152,36 @@ export function EstadoEmpleadoModal({
               </p>
             </div>
           )}
+        </div>
 
-          <div className="action-row">
-            <button
-              type="button"
-              className={`btn ${isDeactivating ? 'btn-danger' : 'btn-primary'}`}
-              onClick={() => void handleConfirm()}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <>
-                  <span className="spinner" aria-hidden="true" />
-                  <span>{isDeactivating ? 'Desactivando...' : 'Reactivando...'}</span>
-                </>
-              ) : isDeactivating ? (
-                'Desactivar'
-              ) : (
-                'Reactivar'
-              )}
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={onClose}
-              disabled={isSaving}
-            >
-              Cancelar
-            </button>
-          </div>
+        <div className="cat-modal-footer">
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={onClose}
+            disabled={isSaving}
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className={`btn ${isDeactivating ? 'btn-danger' : 'btn-primary'}`}
+            onClick={() => void handleConfirm()}
+            disabled={isSaving}
+          >
+            {isSaving ? (
+              <>
+                <span className="spinner" aria-hidden="true" />
+                <span>{isDeactivating ? 'Desactivando...' : 'Reactivando...'}</span>
+              </>
+            ) : isDeactivating ? (
+              'Confirmar desactivación'
+            ) : (
+              'Confirmar reactivación'
+            )}
+          </button>
         </div>
       </div>
     </div>
   );
 }
-

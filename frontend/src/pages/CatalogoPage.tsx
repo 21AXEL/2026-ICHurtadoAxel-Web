@@ -39,6 +39,13 @@ import {
 
 type CatalogoTab = 'productos' | 'categorias';
 
+interface DiscardDialogCopy {
+  title?: string;
+  description?: string;
+  keepEditingLabel?: string;
+  discardLabel?: string;
+}
+
 function formatTime(date: Date | null): string {
   if (!date) return '—';
   return new Intl.DateTimeFormat('es-EC', {
@@ -73,7 +80,7 @@ export function CatalogoPage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<CatalogoTab>('productos');
 
-  // Categorias cargadas desde PostgreSQL
+  // Categorías cargadas desde PostgreSQL
   const [categorias, setCategorias] = useState<CategoriaItem[]>([]);
   const [isCategoriasLoading, setIsCategoriasLoading] = useState(true);
   const [categoriasError, setCategoriasError] = useState<string | null>(null);
@@ -85,7 +92,7 @@ export function CatalogoPage() {
   const [filterCategoriaId, setFilterCategoriaId] = useState<string>('');
   const [soloActivos, setSoloActivos] = useState(false);
 
-  // Productos y variantes con actualizacion automatica en vivo (~5 s visible + foco)
+  // Productos y variantes con actualización automática en vivo
   const {
     productos,
     isInitialLoading: isProductsInitialLoading,
@@ -102,7 +109,8 @@ export function CatalogoPage() {
   const loadError = productosError || categoriasError;
   const isRefreshingCatalog = isProductsRefreshing || isCategoriasLoading;
 
-  // Formulario de categorias
+  // Modal y formulario de categorías
+  const [isCategoriaModalOpen, setIsCategoriaModalOpen] = useState(false);
   const [editingCategoriaId, setEditingCategoriaId] = useState<number | null>(null);
   const [catNombre, setCatNombre] = useState('');
   const [catActiva, setCatActiva] = useState(true);
@@ -112,7 +120,8 @@ export function CatalogoPage() {
   const [catError, setCatError] = useState<string | null>(null);
   const [catSuccess, setCatSuccess] = useState<string | null>(null);
 
-  // Formulario de productos (+ primera variante en creacion)
+  // Modal y formulario de productos (+ primera variante en creación)
+  const [isProductoModalOpen, setIsProductoModalOpen] = useState(false);
   const [editingProductoId, setEditingProductoId] = useState<number | null>(null);
   const [prodCategoriaId, setProdCategoriaId] = useState<string>('');
   const [prodNombre, setProdNombre] = useState('');
@@ -126,11 +135,7 @@ export function CatalogoPage() {
   const [prodInitialSnapshot, setProdInitialSnapshot] =
     useState<ProductoFormDirtyState>(EMPTY_PRODUCTO_SNAPSHOT);
 
-  // Modal de confirmacion para descartar cambios sin guardar en formularios del catalogo
-  const [isDiscardModalOpen, setIsDiscardModalOpen] = useState(false);
-  const pendingDiscardActionRef = useRef<(() => void) | null>(null);
-
-  // Si se creo el producto pero fallo su primera variante, guarda el ID creado para NO duplicarlo al reintentar
+  // Protección ante guardado parcial (producto creado, primera variante fallida)
   const [pendingVariantProduct, setPendingVariantProduct] = useState<{
     id: number;
     nombre: string;
@@ -142,9 +147,14 @@ export function CatalogoPage() {
   const [prodPartialNotice, setProdPartialNotice] = useState<string | null>(null);
   const [prodSuccess, setProdSuccess] = useState<string | null>(null);
 
-  // Modal de gestion de variantes
+  // Modal de gestión de variantes (nunca anidado con el modal de producto)
   const [modalProductoId, setModalProductoId] = useState<number | null>(null);
   const [modalOpenCreate, setModalOpenCreate] = useState(false);
+
+  // Modal profesional de confirmación de descarte
+  const [isDiscardModalOpen, setIsDiscardModalOpen] = useState(false);
+  const [discardDialogCopy, setDiscardDialogCopy] = useState<DiscardDialogCopy>({});
+  const pendingDiscardActionRef = useRef<(() => void) | null>(null);
 
   const handleUnauthorized = useCallback(
     (err: unknown): boolean => {
@@ -237,18 +247,9 @@ export function CatalogoPage() {
       ? editingProducto.variantes[0]
       : null;
 
-  const openVariantesModal = (productoId: number, openCreate = false) => {
-    setModalOpenCreate(openCreate);
-    setModalProductoId(productoId);
-  };
-
-  const closeVariantesModal = useCallback(() => {
-    setModalProductoId(null);
-    setModalOpenCreate(false);
-  }, []);
-
   const hasUnsavedCategoriaChanges = useMemo(
     () =>
+      isCategoriaModalOpen &&
       hasCategoriaFormChanges(
         {
           nombre: catNombre,
@@ -256,11 +257,12 @@ export function CatalogoPage() {
         },
         catInitialSnapshot
       ),
-    [catNombre, catActiva, catInitialSnapshot]
+    [isCategoriaModalOpen, catNombre, catActiva, catInitialSnapshot]
   );
 
   const hasUnsavedProductoChanges = useMemo(
     () =>
+      isProductoModalOpen &&
       hasProductoFormChanges(
         {
           categoriaId: prodCategoriaId,
@@ -275,6 +277,7 @@ export function CatalogoPage() {
         prodInitialSnapshot
       ),
     [
+      isProductoModalOpen,
       prodCategoriaId,
       prodNombre,
       prodDescripcion,
@@ -288,7 +291,12 @@ export function CatalogoPage() {
   );
 
   const guardCatalogExit = useCallback(
-    (isDirty: boolean, isBusy: boolean, action: () => void) => {
+    (
+      isDirty: boolean,
+      isBusy: boolean,
+      action: () => void,
+      copy: DiscardDialogCopy = {}
+    ) => {
       requestGuardedExit({
         isDirty,
         isBusy,
@@ -296,6 +304,7 @@ export function CatalogoPage() {
         onProceed: action,
         onPromptDiscard: () => {
           pendingDiscardActionRef.current = action;
+          setDiscardDialogCopy(copy);
           setIsDiscardModalOpen(true);
         },
       });
@@ -315,31 +324,107 @@ export function CatalogoPage() {
     action?.();
   }, []);
 
-  // --- Handlers Categorias ---
-  const resetCategoriaForm = () => {
+  const closeVariantesModal = useCallback(() => {
+    setModalProductoId(null);
+    setModalOpenCreate(false);
+  }, []);
+
+  const openVariantesModal = useCallback((productoId: number, openCreate = false) => {
+    setModalOpenCreate(openCreate);
+    setModalProductoId(productoId);
+  }, []);
+
+  // --- Helpers de cierre de modales de Categoría y Producto ---
+  const resetAndCloseCategoriaModal = useCallback(() => {
+    setIsCategoriaModalOpen(false);
     setEditingCategoriaId(null);
     setCatNombre('');
     setCatActiva(true);
     setCatInitialSnapshot(EMPTY_CATEGORIA_SNAPSHOT);
     setCatError(null);
+  }, []);
+
+  const resetAndCloseProductoModal = useCallback(() => {
+    setIsProductoModalOpen(false);
+    setEditingProductoId(null);
+    setPendingVariantProduct(null);
+    setProdCategoriaId('');
+    setProdNombre('');
+    setProdDescripcion('');
+    setProdMinimoMayorista('');
+    setProdActivo(true);
+    setFirstAtributo('');
+    setFirstPrecioMinorista('');
+    setFirstPrecioMayorista('');
+    setProdInitialSnapshot(EMPTY_PRODUCTO_SNAPSHOT);
+    setProdError(null);
+    setProdPartialNotice(null);
+  }, []);
+
+  const requestCloseCategoriaModal = useCallback(() => {
+    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, resetAndCloseCategoriaModal);
+  }, [guardCatalogExit, hasUnsavedCategoriaChanges, isSavingCat, resetAndCloseCategoriaModal]);
+
+  const requestCloseProductoModal = useCallback(() => {
+    if (pendingVariantProduct !== null) {
+      guardCatalogExit(true, isSavingProd, resetAndCloseProductoModal, {
+        title: '¿Salir sin completar la variante?',
+        description: `El producto "${pendingVariantProduct.nombre}" ya quedó guardado en el catálogo, pero todavía no tiene precio ni variante. Si sales ahora, solo se perderán los datos pendientes de la variante.`,
+        keepEditingLabel: 'Seguir completando',
+        discardLabel: 'Salir sin variante',
+      });
+      return;
+    }
+    guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, resetAndCloseProductoModal);
+  }, [
+    guardCatalogExit,
+    hasUnsavedProductoChanges,
+    isSavingProd,
+    pendingVariantProduct,
+    resetAndCloseProductoModal,
+  ]);
+
+  // Cierre por Escape para los modales de Producto y Categoría (cediendo prioridad a ConfirmDiscardChangesModal)
+  useEffect(() => {
+    if (!isProductoModalOpen && !isCategoriaModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isDiscardModalOpen) return;
+      event.preventDefault();
+      if (isProductoModalOpen) {
+        requestCloseProductoModal();
+      } else if (isCategoriaModalOpen) {
+        requestCloseCategoriaModal();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isProductoModalOpen,
+    isCategoriaModalOpen,
+    isDiscardModalOpen,
+    requestCloseProductoModal,
+    requestCloseCategoriaModal,
+  ]);
+
+  // --- Handlers Categorías ---
+  const openCreateCategoriaModal = () => {
+    setEditingCategoriaId(null);
+    setCatNombre('');
+    setCatActiva(true);
+    setCatInitialSnapshot(EMPTY_CATEGORIA_SNAPSHOT);
+    setCatError(null);
+    setCatSuccess(null);
+    setIsCategoriaModalOpen(true);
   };
 
-  const applyEditCategoria = (cat: CategoriaItem) => {
+  const openEditCategoriaModal = (cat: CategoriaItem) => {
     setEditingCategoriaId(cat.id);
     setCatNombre(cat.nombre);
     setCatActiva(cat.activa);
     setCatInitialSnapshot({ nombre: cat.nombre, activa: cat.activa });
     setCatError(null);
     setCatSuccess(null);
-  };
-
-  const startEditCategoria = (cat: CategoriaItem) => {
-    if (editingCategoriaId === cat.id) return;
-    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, () => applyEditCategoria(cat));
-  };
-
-  const requestCancelCategoriaForm = () => {
-    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, resetCategoriaForm);
+    setIsCategoriaModalOpen(true);
   };
 
   const handleCategoriaSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -370,7 +455,7 @@ export function CatalogoPage() {
           `Categoría "${created.nombre}" creada. Prefijo SKU: ${created.prefijoSku}.`
         );
       }
-      resetCategoriaForm();
+      resetAndCloseCategoriaModal();
       await cargarCatalogo();
     } catch (err) {
       if (handleUnauthorized(err)) return;
@@ -380,8 +465,9 @@ export function CatalogoPage() {
     }
   };
 
-  // --- Handlers Productos (+ primera variante) ---
-  const resetProductoForm = () => {
+  // --- Handlers Productos ---
+  const openCreateProductoModal = () => {
+    setModalProductoId(null);
     setEditingProductoId(null);
     setPendingVariantProduct(null);
     setProdCategoriaId('');
@@ -395,9 +481,11 @@ export function CatalogoPage() {
     setProdInitialSnapshot(EMPTY_PRODUCTO_SNAPSHOT);
     setProdError(null);
     setProdPartialNotice(null);
+    setProdSuccess(null);
+    setIsProductoModalOpen(true);
   };
 
-  const applyEditProducto = (prod: ProductoItem) => {
+  const openEditProductoModal = (prod: ProductoItem) => {
     const kind = classifyProduct(prod.variantes);
     const simpleVar = kind === 'simple' && prod.variantes[0] ? prod.variantes[0] : null;
     const snap: ProductoFormDirtyState = {
@@ -412,6 +500,7 @@ export function CatalogoPage() {
       firstPrecioMayorista: simpleVar ? String(simpleVar.precioMayorista) : '',
     };
 
+    setModalProductoId(null);
     setPendingVariantProduct(null);
     setProdPartialNotice(null);
     setEditingProductoId(prod.id);
@@ -426,29 +515,19 @@ export function CatalogoPage() {
     setProdInitialSnapshot(snap);
     setProdError(null);
     setProdSuccess(null);
+    setIsProductoModalOpen(true);
   };
 
-  const startEditProducto = (prod: ProductoItem) => {
-    if (editingProductoId === prod.id) return;
-    guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, () => applyEditProducto(prod));
-  };
-
-  const requestCancelProductoForm = () => {
-    guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, resetProductoForm);
-  };
-
-  const requestSwitchTab = (targetTab: CatalogoTab) => {
-    if (targetTab === activeTab) return;
-    if (activeTab === 'productos') {
-      guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, () => {
-        resetProductoForm();
-        setActiveTab(targetTab);
-      });
+  // Transición limpia desde modal de producto hacia VariantesModal sin anidar modales
+  const transitionProductoModalToVariantes = (productoId: number, openCreate = false) => {
+    if (pendingVariantProduct !== null) {
+      resetAndCloseProductoModal();
+      openVariantesModal(productoId, openCreate);
       return;
     }
-    guardCatalogExit(hasUnsavedCategoriaChanges, isSavingCat, () => {
-      resetCategoriaForm();
-      setActiveTab(targetTab);
+    guardCatalogExit(hasUnsavedProductoChanges, isSavingProd, () => {
+      resetAndCloseProductoModal();
+      openVariantesModal(productoId, openCreate);
     });
   };
 
@@ -475,9 +554,7 @@ export function CatalogoPage() {
     setProdError(null);
     setProdSuccess(null);
 
-    // MODO 1: Edicion de producto existente
-    // Si es producto simple (1 variante Estandar), actualiza producto + precios/SKU directamente.
-    // Si tiene 0, 1 no estandar o multiples variantes, actualiza solo datos base sin afectar variantes.
+    // MODO 1: Edición de producto existente
     if (editingProductoId !== null) {
       if (!prodCategoriaId) {
         setProdError('Selecciona una categoría para el producto.');
@@ -540,7 +617,7 @@ export function CatalogoPage() {
           setProdSuccess(
             `Producto simple "${updatedProduct.nombre}" actualizado (${updatedVar.sku}).`
           );
-          resetProductoForm();
+          resetAndCloseProductoModal();
           await cargarCatalogo();
         } catch (err) {
           if (handleUnauthorized(err)) {
@@ -559,7 +636,7 @@ export function CatalogoPage() {
 
       try {
         setProdSuccess(`Producto "${updatedProduct.nombre}" actualizado correctamente.`);
-        resetProductoForm();
+        resetAndCloseProductoModal();
         await cargarCatalogo();
       } finally {
         setIsSavingProd(false);
@@ -567,7 +644,7 @@ export function CatalogoPage() {
       return;
     }
 
-    // MODO 2: Reintento tras guardado parcial (producto ya creado -> SOLO crear su primera variante sin duplicar producto)
+    // MODO 2: Reintento tras guardado parcial (producto ya creado -> SOLO registrar su primera variante)
     if (pendingVariantProduct !== null) {
       const variantData = validateFirstVariantFields();
       if (!variantData) return;
@@ -575,7 +652,7 @@ export function CatalogoPage() {
       setIsSavingProd(true);
       try {
         const createdVar = await crearVariante(pendingVariantProduct.id, variantData);
-        resetProductoForm();
+        resetAndCloseProductoModal();
         setProdSuccess(formatVarianteCreatedMessage(createdVar.sku, createdVar.atributo));
         await cargarCatalogo();
       } catch (err) {
@@ -587,7 +664,7 @@ export function CatalogoPage() {
       return;
     }
 
-    // MODO 3: Creacion completa de producto + primera variante (SKU generado en Spring Boot)
+    // MODO 3: Creación completa de producto + primera variante (SKU automático en Spring Boot)
     if (!prodCategoriaId) {
       setProdError('Selecciona una categoría para el producto.');
       return;
@@ -626,7 +703,7 @@ export function CatalogoPage() {
 
     try {
       const createdVar = await crearVariante(createdProduct.id, variantData);
-      resetProductoForm();
+      resetAndCloseProductoModal();
       setProdSuccess(
         formatProductoVarianteCreatedMessage(createdProduct.nombre, createdVar.sku)
       );
@@ -636,7 +713,7 @@ export function CatalogoPage() {
         setIsSavingProd(false);
         return;
       }
-      // Guardado parcial controlado: conservar el producto creado para NO duplicarlo al reintentar
+      // Guardado parcial controlado: mantener modal abierto sin duplicar producto al reintentar
       setPendingVariantProduct({
         id: createdProduct.id,
         nombre: createdProduct.nombre,
@@ -653,30 +730,72 @@ export function CatalogoPage() {
   };
 
   return (
-    <div className="panel-page">
-      <div className="page-header-row">
-        <div className="page-header">
-          <h2>Catálogo y precios</h2>
+    <div className="panel-page mc-page">
+      {/* Encabezado compacto + pestañas + botón principal */}
+      <div className="page-header-row mc-top-bar">
+        <div className="mc-header-left">
+          <div className="page-header">
+            <h2>Catálogo y precios</h2>
+          </div>
+
+          <div className="tab-bar" role="tablist" aria-label="Secciones de catálogo">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'productos'}
+              className={`tab-btn ${activeTab === 'productos' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('productos')}
+            >
+              Productos ({productos.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'categorias'}
+              className={`tab-btn ${activeTab === 'categorias' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('categorias')}
+            >
+              Categorías ({categorias.length})
+            </button>
+          </div>
         </div>
-        <div className="tab-bar" role="tablist" aria-label="Secciones de catálogo">
+
+        <div className="live-status-bar">
+          <span
+            className="live-indicator"
+            title="Se actualiza automáticamente cada 5 segundos mientras la pestaña está visible"
+          >
+            <span
+              className={`live-dot ${isProductsRefreshing ? 'is-syncing' : ''}`}
+              aria-hidden="true"
+            />
+            <span>En vivo · {formatTime(lastUpdatedAt)}</span>
+          </span>
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === 'productos'}
-            className={`tab-btn ${activeTab === 'productos' ? 'is-active' : ''}`}
-            onClick={() => requestSwitchTab('productos')}
+            className="btn btn-outline btn-sm"
+            onClick={() => void cargarCatalogo()}
+            disabled={isRefreshingCatalog}
           >
-            Productos ({productos.length})
+            {isRefreshingCatalog ? 'Actualizando...' : 'Actualizar'}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'categorias'}
-            className={`tab-btn ${activeTab === 'categorias' ? 'is-active' : ''}`}
-            onClick={() => requestSwitchTab('categorias')}
-          >
-            Categorías ({categorias.length})
-          </button>
+          {activeTab === 'productos' ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={openCreateProductoModal}
+            >
+              + Nuevo producto
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={openCreateCategoriaModal}
+            >
+              + Nueva categoría
+            </button>
+          )}
         </div>
       </div>
 
@@ -686,474 +805,636 @@ export function CatalogoPage() {
         </div>
       )}
 
+      {activeTab === 'productos' && prodSuccess && (
+        <div className="alert alert-success mc-closed-banner" role="status">
+          <span>{prodSuccess}</span>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setProdSuccess(null)}
+          >
+            Ocultar
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'categorias' && catSuccess && (
+        <div className="alert alert-success mc-closed-banner" role="status">
+          <span>{catSuccess}</span>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setCatSuccess(null)}
+          >
+            Ocultar
+          </button>
+        </div>
+      )}
+
       {activeTab === 'categorias' ? (
-        <div className="empleados-grid">
-          <section className="panel-card" aria-labelledby="form-categoria-titulo">
-            <h2 id="form-categoria-titulo">
-              {editingCategoriaId !== null ? 'Editar categoría' : 'Nueva categoría'}
-            </h2>
+        <section className="panel-card avc-panel" aria-labelledby="lista-categorias-titulo">
+          <div className="avc-panel-head">
+            <h3 id="lista-categorias-titulo">Categorías ({categorias.length})</h3>
+          </div>
 
-            {catError && (
-              <div className="alert alert-error" role="alert">
-                {catError}
-              </div>
-            )}
-            {catSuccess && (
-              <div className="alert alert-success" role="status">
-                {catSuccess}
-              </div>
-            )}
-
-            <form onSubmit={handleCategoriaSubmit} className="login-form" noValidate>
-              <div className="field-group">
-                <label htmlFor="cat-nombre">Nombre de la categoría</label>
-                <input
-                  id="cat-nombre"
-                  type="text"
-                  placeholder="Ej. Electrodomésticos, Calzado, Hogar"
-                  value={catNombre}
-                  onChange={(e) => setCatNombre(e.target.value)}
-                  disabled={isSavingCat}
-                  maxLength={80}
-                  required
-                />
-              </div>
-
-              {editingCategoria && (
-                <div className="sku-readonly-row">
-                  <span className="sku-readonly-label">Prefijo SKU</span>
-                  <code>{editingCategoria.prefijoSku}</code>
-                  <span className="sku-readonly-hint">No editable</span>
-                </div>
-              )}
-
-              {editingCategoriaId !== null && (
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={catActiva}
-                    onChange={(e) => setCatActiva(e.target.checked)}
-                    disabled={isSavingCat}
-                  />
-                  <span>Categoría activa</span>
-                </label>
-              )}
-
-              <div className="action-row">
-                <button type="submit" className="btn btn-primary" disabled={isSavingCat}>
-                  {isSavingCat
-                    ? 'Guardando...'
-                    : editingCategoriaId !== null
-                      ? 'Guardar'
-                      : 'Guardar categoría'}
-                </button>
-                {editingCategoriaId !== null && (
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={requestCancelCategoriaForm}
-                    disabled={isSavingCat}
-                  >
-                    Cancelar
-                  </button>
-                )}
-              </div>
-            </form>
-          </section>
-
-          <section className="panel-card" aria-labelledby="lista-categorias-titulo">
-            <div className="panel-header-row">
-              <h2 id="lista-categorias-titulo">Categorías ({categorias.length})</h2>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => void cargarCatalogo()}
-                disabled={isRefreshingCatalog}
-              >
-                {isRefreshingCatalog ? 'Actualizando...' : 'Actualizar'}
-              </button>
-            </div>
-
-            {isCategoriasLoading && categorias.length === 0 ? (
-              <p className="empty-state">Cargando categorías...</p>
-            ) : categorias.length === 0 ? (
-              <p className="empty-state">
-                Todavía no hay categorías registradas. Crea la primera para comenzar a cargar
-                productos.
-              </p>
-            ) : (
-              <div className="table-responsive">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Nombre</th>
-                      <th>Prefijo SKU</th>
-                      <th>Estado</th>
-                      <th>Acciones</th>
+          {isCategoriasLoading && categorias.length === 0 ? (
+            <p className="empty-state">Cargando categorías...</p>
+          ) : categorias.length === 0 ? (
+            <p className="empty-state">
+              Todavía no hay categorías registradas. Pulsa <strong>+ Nueva categoría</strong> para
+              comenzar.
+            </p>
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Nombre</th>
+                    <th>Prefijo SKU</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categorias.map((cat) => (
+                    <tr key={cat.id}>
+                      <td>
+                        <strong>{cat.nombre}</strong>
+                      </td>
+                      <td>
+                        <code>{cat.prefijoSku}</code>
+                      </td>
+                      <td>
+                        <span className={`pill ${cat.activa ? 'pill-success' : 'pill-muted'}`}>
+                          {cat.activa ? 'Activa' : 'Inactiva'}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => openEditCategoriaModal(cat)}
+                        >
+                          Editar
+                        </button>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {categorias.map((cat) => (
-                      <tr key={cat.id}>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="panel-card avc-panel" aria-labelledby="lista-productos-titulo">
+          <div className="avc-panel-head">
+            <h3 id="lista-productos-titulo">Productos ({productos.length})</h3>
+          </div>
+
+          <div className="filter-bar">
+            <input
+              type="search"
+              className="filter-input"
+              placeholder="Buscar por nombre o descripción..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Buscar productos"
+            />
+            <select
+              className="select-input filter-select"
+              value={filterCategoriaId}
+              onChange={(e) => setFilterCategoriaId(e.target.value)}
+              aria-label="Filtrar por categoría"
+            >
+              <option value="">Todas las categorías</option>
+              {categorias.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.nombre}
+                </option>
+              ))}
+            </select>
+            <label className="checkbox-row filter-check">
+              <input
+                type="checkbox"
+                checked={soloActivos}
+                onChange={(e) => setSoloActivos(e.target.checked)}
+              />
+              <span>Solo activos</span>
+            </label>
+          </div>
+
+          {isProductsInitialLoading && productos.length === 0 ? (
+            <p className="empty-state">Cargando productos...</p>
+          ) : productos.length === 0 ? (
+            <p className="empty-state">No se encontraron productos con los filtros actuales.</p>
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table cat-products-table">
+                <thead>
+                  <tr>
+                    <th>Producto</th>
+                    <th>Categoría</th>
+                    <th>SKU / Presentaciones</th>
+                    <th className="mc-align-right">Minorista</th>
+                    <th className="mc-align-right">Mayorista</th>
+                    <th className="mc-align-right">Existencias</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productos.map((prod) => {
+                    const kind = classifyProduct(prod.variantes);
+                    const soleVar = prod.variantes.length === 1 ? prod.variantes[0] : null;
+                    const totalDisponible = prod.variantes.reduce(
+                      (sum, v) => sum + v.stockDisponible,
+                      0
+                    );
+                    const previewSkus = prod.variantes.slice(0, 2);
+                    const extraSkus = Math.max(0, prod.variantes.length - previewSkus.length);
+
+                    return (
+                      <tr key={prod.id}>
                         <td>
-                          <strong>{cat.nombre}</strong>
+                          <strong>{prod.nombre}</strong>
+                          {prod.descripcion && (
+                            <div className="cell-subtext">{prod.descripcion}</div>
+                          )}
+                          <div className="cat-row-tags">
+                            {prod.cantidadMinimaMayorista !== null ? (
+                              <span className="pill pill-info">
+                                {formatMayoristaDesde(prod.cantidadMinimaMayorista)}
+                              </span>
+                            ) : (
+                              <span className="pill pill-muted">Solo minorista</span>
+                            )}
+                          </div>
                         </td>
-                        <td>
-                          <code>{cat.prefijoSku}</code>
-                        </td>
-                        <td>
-                          <span className={`pill ${cat.activa ? 'pill-success' : 'pill-muted'}`}>
-                            {cat.activa ? 'Activa' : 'Inactiva'}
+                        <td className="nowrap-cell">
+                          <span className="pill pill-muted">
+                            {prod.categoriaNombre} · {prod.categoriaPrefijoSku}
                           </span>
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            onClick={() => startEditCategoria(cat)}
-                          >
-                            Editar
-                          </button>
+                          {kind === 'sin_variantes' ? (
+                            <span className="pill pill-warning">Sin precio configurado</span>
+                          ) : kind === 'simple' && soleVar ? (
+                            <div className="cat-sku-cell">
+                              <code>{soleVar.sku}</code>
+                              <span className="cell-subtext">Producto simple</span>
+                            </div>
+                          ) : kind === 'unica_opcion' && soleVar ? (
+                            <div className="cat-sku-cell">
+                              <code>{soleVar.sku}</code>
+                              <span className="cell-subtext">{soleVar.atributo}</span>
+                            </div>
+                          ) : (
+                            <div className="cat-sku-cell">
+                              <span className="pill pill-info">
+                                {prod.variantes.length} presentaciones
+                              </span>
+                              <div className="cat-sku-chips">
+                                {previewSkus.map((v) => (
+                                  <code key={v.id}>{v.sku}</code>
+                                ))}
+                                {extraSkus > 0 && (
+                                  <span className="cell-subtext-inline">+{extraSkus}</span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="nowrap-cell mc-align-right mc-num">
+                          {kind === 'sin_variantes' ? (
+                            <span className="cell-subtext-inline">—</span>
+                          ) : soleVar ? (
+                            <strong>{formatUsd(soleVar.precioMinorista)}</strong>
+                          ) : (
+                            <strong>
+                              {formatPriceRange(prod.variantes.map((v) => v.precioMinorista))}
+                            </strong>
+                          )}
+                        </td>
+                        <td className="nowrap-cell mc-align-right mc-num">
+                          {kind === 'sin_variantes' ? (
+                            <span className="cell-subtext-inline">—</span>
+                          ) : soleVar ? (
+                            <span>{formatUsd(soleVar.precioMayorista)}</span>
+                          ) : (
+                            <span>
+                              {formatPriceRange(prod.variantes.map((v) => v.precioMayorista))}
+                            </span>
+                          )}
+                        </td>
+                        <td className="nowrap-cell mc-align-right">
+                          {kind === 'sin_variantes' ? (
+                            <span
+                              className="stock-readonly stock-empty"
+                              title="Sin variantes registradas"
+                            >
+                              —
+                            </span>
+                          ) : soleVar ? (
+                            <span
+                              className={`stock-readonly mc-num ${
+                                soleVar.stockDisponible > 0 ? 'stock-available' : 'stock-empty'
+                              }`}
+                              title={`Físico: ${soleVar.stockFisico} · Reservado: ${soleVar.stockReservado}`}
+                            >
+                              {soleVar.stockDisponible}
+                            </span>
+                          ) : (
+                            <span
+                              className={`stock-readonly mc-num ${
+                                totalDisponible > 0 ? 'stock-available' : 'stock-empty'
+                              }`}
+                              title="Existencia disponible total entre todas las presentaciones"
+                            >
+                              {totalDisponible}
+                            </span>
+                          )}
+                        </td>
+                        <td className="nowrap-cell">
+                          <span className={`pill ${prod.activo ? 'pill-success' : 'pill-muted'}`}>
+                            {prod.activo ? 'Activo' : 'Inactivo'}
+                          </span>
+                        </td>
+                        <td className="nowrap-cell">
+                          <div className="table-actions">
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => openEditProductoModal(prod)}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() =>
+                                openVariantesModal(prod.id, kind === 'sin_variantes')
+                              }
+                            >
+                              Gestionar variantes
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* MODAL COMPACTO DE CREACIÓN / EDICIÓN DE PRODUCTO */}
+      {isProductoModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              requestCloseProductoModal();
+            }
+          }}
+        >
+          <div
+            className="modal-dialog cat-form-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-producto-titulo"
+          >
+            <header className="modal-header mc-modal-header-compact">
+              <div className="modal-title-group">
+                <h2 id="modal-producto-titulo">
+                  {editingProductoId !== null
+                    ? 'Editar producto'
+                    : pendingVariantProduct !== null
+                      ? 'Completar primera variante'
+                      : 'Nuevo producto'}
+                </h2>
               </div>
-            )}
-          </section>
-        </div>
-      ) : (
-        <div className="empleados-grid">
-          <section className="panel-card" aria-labelledby="form-producto-titulo">
-            <h2 id="form-producto-titulo">
-              {editingProductoId !== null
-                ? 'Editar producto'
-                : pendingVariantProduct !== null
-                  ? 'Completar primera variante'
-                  : 'Nuevo producto'}
-            </h2>
-            {pendingVariantProduct !== null && (
-              <p className="panel-description">
-                Corrige precios o presentación para completar «{pendingVariantProduct.nombre}» sin
-                duplicar el producto.
-              </p>
-            )}
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={requestCloseProductoModal}
+                disabled={isSavingProd}
+                aria-label="Cerrar formulario de producto"
+              >
+                ✕
+              </button>
+            </header>
 
-            {categoriasActivas.length === 0 &&
-              editingProductoId === null &&
-              pendingVariantProduct === null && (
-                <div className="alert alert-warning" role="status">
-                  Primero debes registrar al menos una categoría activa.{' '}
-                  <button
-                    type="button"
-                    className="inline-link-btn"
-                    onClick={() => requestSwitchTab('categorias')}
-                  >
-                    Ir a Categorías
-                  </button>
-                </div>
-              )}
-
-            {prodPartialNotice && pendingVariantProduct && (
-              <div className="alert alert-warning" role="status">
-                <strong>Guardado parcial:</strong> {prodPartialNotice}{' '}
-                <div className="partial-actions">
-                  <button
-                    type="button"
-                    className="inline-link-btn"
-                    onClick={() => {
-                      const targetId = pendingVariantProduct.id;
-                      resetProductoForm();
-                      openVariantesModal(targetId);
-                    }}
-                  >
-                    Abrir en Gestionar variantes
-                  </button>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    className="inline-link-btn"
-                    onClick={requestCancelProductoForm}
-                  >
-                    Registrar otro producto
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {prodError && (
-              <div className="alert alert-error" role="alert">
-                {prodError}
-              </div>
-            )}
-            {prodSuccess && (
-              <div className="alert alert-success" role="status">
-                {prodSuccess}
-              </div>
-            )}
-
-            <form onSubmit={handleProductoSubmit} className="login-form" noValidate>
-              <div className="field-group">
-                <label htmlFor="prod-categoria">Categoría</label>
-                <select
-                  id="prod-categoria"
-                  className="select-input"
-                  value={prodCategoriaId}
-                  onChange={(e) => setProdCategoriaId(e.target.value)}
-                  disabled={isSavingProd || pendingVariantProduct !== null}
-                  required
-                >
-                  <option value="">Selecciona una categoría</option>
-                  {categorias.map((cat) => (
-                    <option
-                      key={cat.id}
-                      value={cat.id}
-                      disabled={!cat.activa && String(cat.id) !== prodCategoriaId}
-                    >
-                      {cat.nombre}
-                      {!cat.activa ? ' (Inactiva)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="prod-nombre">Nombre del producto</label>
-                <input
-                  id="prod-nombre"
-                  type="text"
-                  placeholder="Ej. Ventilador de pedestal, Zapato urbano, Licuadora..."
-                  value={prodNombre}
-                  onChange={(e) => setProdNombre(e.target.value)}
-                  disabled={isSavingProd || pendingVariantProduct !== null}
-                  maxLength={150}
-                  required
-                />
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="prod-descripcion">Descripción (opcional)</label>
-                <textarea
-                  id="prod-descripcion"
-                  className="textarea-input"
-                  rows={2}
-                  placeholder="Detalles breves del artículo..."
-                  value={prodDescripcion}
-                  onChange={(e) => setProdDescripcion(e.target.value)}
-                  disabled={isSavingProd || pendingVariantProduct !== null}
-                  maxLength={2000}
-                />
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="prod-minimo-mayorista">
-                  Cantidad mínima para precio mayorista (opcional)
-                </label>
-                <input
-                  id="prod-minimo-mayorista"
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Vacío = solo minorista (ej. 3, 6, 12)"
-                  value={prodMinimoMayorista}
-                  onChange={(e) => setProdMinimoMayorista(e.target.value)}
-                  disabled={isSavingProd || pendingVariantProduct !== null}
-                  maxLength={6}
-                  autoComplete="off"
-                />
-                <span className="field-hint">
-                  Se suman todas las tallas, colores o variantes del mismo producto. Déjalo vacío
-                  para aplicar solo precio minorista (mínimo permitido: 2).
-                </span>
-              </div>
-
-              {editingProductoId !== null ? (
-                <>
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={prodActivo}
-                      onChange={(e) => setProdActivo(e.target.checked)}
-                      disabled={isSavingProd}
-                    />
-                    <span>Producto activo</span>
-                  </label>
-
-                  {editingKind === 'simple' && editingSoleVariant && (
-                    <fieldset className="form-subsection">
-                      <legend>Precios y SKU (producto simple)</legend>
-
-                      <div className="sku-readonly-row">
-                        <span className="sku-readonly-label">SKU</span>
-                        <code>{editingSoleVariant.sku}</code>
-                        <span className="sku-readonly-hint">SKU no editable</span>
-                      </div>
-
-                      <div className="price-row">
-                        <div className="field-group">
-                          <label htmlFor="first-var-minorista">Precio minorista (USD)</label>
-                          <input
-                            id="first-var-minorista"
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            placeholder="0.00"
-                            value={firstPrecioMinorista}
-                            onChange={(e) => setFirstPrecioMinorista(e.target.value)}
-                            disabled={isSavingProd}
-                            required
-                          />
-                        </div>
-
-                        <div className="field-group">
-                          <label htmlFor="first-var-mayorista">Precio mayorista (USD)</label>
-                          <input
-                            id="first-var-mayorista"
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            placeholder="0.00"
-                            value={firstPrecioMayorista}
-                            onChange={(e) => setFirstPrecioMayorista(e.target.value)}
-                            disabled={isSavingProd}
-                            required
-                          />
-                        </div>
-                      </div>
-
-                      <div className="readonly-stock-note">
-                        Existencias (solo lectura): Físico{' '}
-                        <strong>{editingSoleVariant.stockFisico}</strong> · Reservado{' '}
-                        <strong>{editingSoleVariant.stockReservado}</strong> · Disponible{' '}
-                        <strong>{editingSoleVariant.stockDisponible}</strong>.
-                      </div>
-                    </fieldset>
-                  )}
-
-                  {editingKind === 'unica_opcion' && editingSoleVariant && (
-                    <div className="variant-summary-card">
-                      <div className="variant-summary-top">
-                        <strong>Opción única: {editingSoleVariant.atributo}</strong>
-                        <code>{editingSoleVariant.sku}</code>
-                      </div>
-                      <p className="variant-summary-meta">
-                        Minorista: <strong>{formatUsd(editingSoleVariant.precioMinorista)}</strong>{' '}
-                        · Mayorista: <strong>{formatUsd(editingSoleVariant.precioMayorista)}</strong>{' '}
-                        · Disponible: <strong>{editingSoleVariant.stockDisponible}</strong>
-                      </p>
-                      <button
-                        type="button"
-                        className="inline-link-btn"
-                        onClick={() => openVariantesModal(editingProductoId, false)}
-                      >
-                        Editar precios de esta opción o agregar más variantes
-                      </button>
-                    </div>
-                  )}
-
-                  {editingKind === 'multiple' && editingProducto && (
-                    <div className="variant-summary-card">
-                      <p className="variant-summary-meta">
-                        Este producto tiene{' '}
-                        <strong>{editingProducto.variantes.length} opciones comerciales</strong>.
-                        Edita cada variante de forma individual para no modificar otras opciones
-                        accidentalmente.
-                      </p>
-                      <button
-                        type="button"
-                        className="inline-link-btn"
-                        onClick={() => openVariantesModal(editingProductoId, false)}
-                      >
-                        Gestionar opciones y precios
-                      </button>
-                    </div>
-                  )}
-
-                  {editingKind === 'sin_variantes' && (
+            <form onSubmit={handleProductoSubmit} className="cat-modal-form" noValidate>
+              <div className="modal-body mc-modal-body-compact">
+                {categoriasActivas.length === 0 &&
+                  editingProductoId === null &&
+                  pendingVariantProduct === null && (
                     <div className="alert alert-warning" role="status">
-                      <strong>Sin precio configurado.</strong> Este producto no tiene variantes y
-                      aún no está listo para vender.{' '}
+                      Primero debes registrar al menos una categoría activa.{' '}
                       <button
                         type="button"
                         className="inline-link-btn"
-                        onClick={() => openVariantesModal(editingProductoId, true)}
+                        onClick={() => {
+                          resetAndCloseProductoModal();
+                          setActiveTab('categorias');
+                        }}
                       >
-                        Agregar primera variante
+                        Ir a Categorías
                       </button>
                     </div>
                   )}
-                </>
-              ) : (
-                <fieldset className="form-subsection">
-                  <legend>Precio y presentación inicial</legend>
 
-                  <div className="sku-readonly-row" aria-live="polite">
-                    <span className="pill pill-info">
-                      {formatAutoSkuBadge(selectedCategoriaPrefijo)}
-                    </span>
+                {prodPartialNotice && pendingVariantProduct && (
+                  <div className="alert alert-warning" role="status">
+                    <strong>Guardado parcial:</strong> {prodPartialNotice}{' '}
+                    <div className="partial-actions">
+                      <button
+                        type="button"
+                        className="inline-link-btn"
+                        onClick={() =>
+                          transitionProductoModalToVariantes(pendingVariantProduct.id, true)
+                        }
+                      >
+                        Abrir en Gestionar variantes
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {prodError && (
+                  <div className="alert alert-error" role="alert">
+                    {prodError}
+                  </div>
+                )}
+
+                <div className="cat-modal-grid">
+                  <div className="field-group">
+                    <label htmlFor="prod-categoria">Categoría</label>
+                    <select
+                      id="prod-categoria"
+                      className="select-input"
+                      value={prodCategoriaId}
+                      onChange={(e) => setProdCategoriaId(e.target.value)}
+                      disabled={isSavingProd || pendingVariantProduct !== null}
+                      required
+                    >
+                      <option value="">Selecciona una categoría</option>
+                      {categorias.map((cat) => (
+                        <option
+                          key={cat.id}
+                          value={cat.id}
+                          disabled={!cat.activa && String(cat.id) !== prodCategoriaId}
+                        >
+                          {cat.nombre}
+                          {!cat.activa ? ' (Inactiva)' : ''}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="field-group">
-                    <label htmlFor="first-var-atributo">
-                      Opción / presentación (opcional para producto simple)
-                    </label>
+                    <label htmlFor="prod-minimo-mayorista">Mínimo mayorista (opcional)</label>
                     <input
-                      id="first-var-atributo"
+                      id="prod-minimo-mayorista"
                       type="text"
-                      placeholder="Opcional: ej. 16 pulgadas, Negro / Talla 39, 500 ml..."
-                      value={firstAtributo}
-                      onChange={(e) => setFirstAtributo(e.target.value)}
-                      disabled={isSavingProd}
-                      maxLength={120}
+                      inputMode="numeric"
+                      placeholder="Vacío = solo minorista (ej. 3, 6)"
+                      value={prodMinimoMayorista}
+                      onChange={(e) => setProdMinimoMayorista(e.target.value)}
+                      disabled={isSavingProd || pendingVariantProduct !== null}
+                      maxLength={6}
+                      autoComplete="off"
                     />
-                    <span className="field-hint">
-                      Déjalo vacío para artículos simples (presentación «Estándar»). Podrás añadir
-                      más opciones después.
-                    </span>
                   </div>
 
-                  <div className="price-row">
-                    <div className="field-group">
-                      <label htmlFor="first-var-minorista">Precio minorista (USD)</label>
+                  <div className="field-group field-span-full">
+                    <label htmlFor="prod-nombre">Nombre del producto</label>
+                    <input
+                      id="prod-nombre"
+                      type="text"
+                      placeholder="Ej. Ventilador de pedestal, Zapato urbano, Licuadora..."
+                      value={prodNombre}
+                      onChange={(e) => setProdNombre(e.target.value)}
+                      disabled={isSavingProd || pendingVariantProduct !== null}
+                      maxLength={150}
+                      required
+                    />
+                  </div>
+
+                  <div className="field-group field-span-full">
+                    <label htmlFor="prod-descripcion">Descripción (opcional)</label>
+                    <textarea
+                      id="prod-descripcion"
+                      className="textarea-input"
+                      rows={2}
+                      placeholder="Detalles breves del artículo..."
+                      value={prodDescripcion}
+                      onChange={(e) => setProdDescripcion(e.target.value)}
+                      disabled={isSavingProd || pendingVariantProduct !== null}
+                      maxLength={2000}
+                    />
+                  </div>
+                </div>
+
+                {editingProductoId !== null ? (
+                  <>
+                    <label className="checkbox-row">
                       <input
-                        id="first-var-minorista"
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder="0.00"
-                        value={firstPrecioMinorista}
-                        onChange={(e) => setFirstPrecioMinorista(e.target.value)}
+                        type="checkbox"
+                        checked={prodActivo}
+                        onChange={(e) => setProdActivo(e.target.checked)}
                         disabled={isSavingProd}
-                        required
                       />
+                      <span>Producto activo</span>
+                    </label>
+
+                    {editingKind === 'simple' && editingSoleVariant && (
+                      <fieldset className="form-subsection">
+                        <legend>Precios y SKU (producto simple)</legend>
+
+                        <div className="sku-readonly-row">
+                          <span className="sku-readonly-label">SKU</span>
+                          <code>{editingSoleVariant.sku}</code>
+                          <span className="sku-readonly-hint">SKU no editable</span>
+                        </div>
+
+                        <div className="price-row">
+                          <div className="field-group">
+                            <label htmlFor="first-var-minorista">Precio minorista (USD)</label>
+                            <input
+                              id="first-var-minorista"
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="0.00"
+                              value={firstPrecioMinorista}
+                              onChange={(e) => setFirstPrecioMinorista(e.target.value)}
+                              disabled={isSavingProd}
+                              required
+                            />
+                          </div>
+
+                          <div className="field-group">
+                            <label htmlFor="first-var-mayorista">Precio mayorista (USD)</label>
+                            <input
+                              id="first-var-mayorista"
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="0.00"
+                              value={firstPrecioMayorista}
+                              onChange={(e) => setFirstPrecioMayorista(e.target.value)}
+                              disabled={isSavingProd}
+                              required
+                            />
+                          </div>
+                        </div>
+
+                        <div className="readonly-stock-note">
+                          Existencias (solo lectura): Físico{' '}
+                          <strong>{editingSoleVariant.stockFisico}</strong> · Reservado{' '}
+                          <strong>{editingSoleVariant.stockReservado}</strong> · Disponible{' '}
+                          <strong>{editingSoleVariant.stockDisponible}</strong>.
+                        </div>
+                      </fieldset>
+                    )}
+
+                    {editingKind === 'unica_opcion' && editingSoleVariant && (
+                      <div className="variant-summary-card">
+                        <div className="variant-summary-top">
+                          <strong>Presentación: {editingSoleVariant.atributo}</strong>
+                          <code>{editingSoleVariant.sku}</code>
+                        </div>
+                        <p className="variant-summary-meta">
+                          Minorista: <strong>{formatUsd(editingSoleVariant.precioMinorista)}</strong>{' '}
+                          · Mayorista:{' '}
+                          <strong>{formatUsd(editingSoleVariant.precioMayorista)}</strong> ·
+                          Disponible: <strong>{editingSoleVariant.stockDisponible}</strong>
+                        </p>
+                        <button
+                          type="button"
+                          className="inline-link-btn"
+                          onClick={() =>
+                            transitionProductoModalToVariantes(editingProductoId, false)
+                          }
+                        >
+                          Gestionar variantes y precios
+                        </button>
+                      </div>
+                    )}
+
+                    {editingKind === 'multiple' && editingProducto && (
+                      <div className="variant-summary-card">
+                        <p className="variant-summary-meta">
+                          Este producto tiene{' '}
+                          <strong>{editingProducto.variantes.length} presentaciones</strong>.
+                          Administra sus precios de forma individual desde variantes.
+                        </p>
+                        <button
+                          type="button"
+                          className="inline-link-btn"
+                          onClick={() =>
+                            transitionProductoModalToVariantes(editingProductoId, false)
+                          }
+                        >
+                          Gestionar variantes y precios
+                        </button>
+                      </div>
+                    )}
+
+                    {editingKind === 'sin_variantes' && (
+                      <div className="alert alert-warning" role="status">
+                        <strong>Sin precio configurado.</strong>{' '}
+                        <button
+                          type="button"
+                          className="inline-link-btn"
+                          onClick={() =>
+                            transitionProductoModalToVariantes(editingProductoId, true)
+                          }
+                        >
+                          Agregar primera variante
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <fieldset className="form-subsection">
+                    <legend>Precio y presentación inicial</legend>
+
+                    <div className="sku-readonly-row" aria-live="polite">
+                      <span className="pill pill-info">
+                        {formatAutoSkuBadge(selectedCategoriaPrefijo)}
+                      </span>
                     </div>
 
                     <div className="field-group">
-                      <label htmlFor="first-var-mayorista">Precio mayorista (USD)</label>
+                      <label htmlFor="first-var-atributo">
+                        Opción / presentación (opcional para producto simple)
+                      </label>
                       <input
-                        id="first-var-mayorista"
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder="0.00"
-                        value={firstPrecioMayorista}
-                        onChange={(e) => setFirstPrecioMayorista(e.target.value)}
+                        id="first-var-atributo"
+                        type="text"
+                        placeholder="Vacío = Estándar · Ej. Negro / Talla 39, 500 ml..."
+                        value={firstAtributo}
+                        onChange={(e) => setFirstAtributo(e.target.value)}
                         disabled={isSavingProd}
-                        required
+                        maxLength={120}
                       />
                     </div>
-                  </div>
 
-                  <div className="readonly-stock-note">
-                    Stock inicial: <strong>0</strong>. Las entradas se registran en Inventario.
-                  </div>
-                </fieldset>
-              )}
+                    <div className="price-row">
+                      <div className="field-group">
+                        <label htmlFor="first-var-minorista">Precio minorista (USD)</label>
+                        <input
+                          id="first-var-minorista"
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          placeholder="0.00"
+                          value={firstPrecioMinorista}
+                          onChange={(e) => setFirstPrecioMinorista(e.target.value)}
+                          disabled={isSavingProd}
+                          required
+                        />
+                      </div>
 
-              <div className="action-row">
+                      <div className="field-group">
+                        <label htmlFor="first-var-mayorista">Precio mayorista (USD)</label>
+                        <input
+                          id="first-var-mayorista"
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          placeholder="0.00"
+                          value={firstPrecioMayorista}
+                          onChange={(e) => setFirstPrecioMayorista(e.target.value)}
+                          disabled={isSavingProd}
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="readonly-stock-note">
+                      Stock inicial: <strong>0</strong> (se gestiona en Inventario).
+                    </div>
+                  </fieldset>
+                )}
+              </div>
+
+              <footer className="cat-modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={requestCloseProductoModal}
+                  disabled={isSavingProd}
+                >
+                  Cancelar
+                </button>
                 <button
                   type="submit"
-                  className="btn btn-primary btn-full"
+                  className="btn btn-primary"
                   disabled={
                     isSavingProd ||
                     (categoriasActivas.length === 0 &&
@@ -1174,269 +1455,111 @@ export function CatalogoPage() {
                     'Guardar producto'
                   )}
                 </button>
-                {editingProductoId !== null && (
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-full"
-                    onClick={requestCancelProductoForm}
-                    disabled={isSavingProd}
-                  >
-                    Cancelar
-                  </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL COMPACTO DE CREACIÓN / EDICIÓN DE CATEGORÍA */}
+      {isCategoriaModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              requestCloseCategoriaModal();
+            }
+          }}
+        >
+          <div
+            className="modal-dialog cat-category-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-categoria-titulo"
+          >
+            <header className="modal-header mc-modal-header-compact">
+              <div className="modal-title-group">
+                <h2 id="modal-categoria-titulo">
+                  {editingCategoriaId !== null ? 'Editar categoría' : 'Nueva categoría'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={requestCloseCategoriaModal}
+                disabled={isSavingCat}
+                aria-label="Cerrar formulario de categoría"
+              >
+                ✕
+              </button>
+            </header>
+
+            <form onSubmit={handleCategoriaSubmit} className="cat-modal-form" noValidate>
+              <div className="modal-body mc-modal-body-compact">
+                {catError && (
+                  <div className="alert alert-error" role="alert">
+                    {catError}
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <label htmlFor="cat-nombre">Nombre de la categoría</label>
+                  <input
+                    id="cat-nombre"
+                    type="text"
+                    placeholder="Ej. Electrodomésticos, Calzado, Hogar"
+                    value={catNombre}
+                    onChange={(e) => setCatNombre(e.target.value)}
+                    disabled={isSavingCat}
+                    maxLength={80}
+                    required
+                  />
+                </div>
+
+                {editingCategoria ? (
+                  <div className="sku-readonly-row">
+                    <span className="sku-readonly-label">Prefijo SKU</span>
+                    <code>{editingCategoria.prefijoSku}</code>
+                    <span className="sku-readonly-hint">No editable</span>
+                  </div>
+                ) : (
+                  <div className="sku-readonly-row">
+                    <span className="pill pill-info">Prefijo SKU automático</span>
+                  </div>
+                )}
+
+                {editingCategoriaId !== null && (
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={catActiva}
+                      onChange={(e) => setCatActiva(e.target.checked)}
+                      disabled={isSavingCat}
+                    />
+                    <span>Categoría activa</span>
+                  </label>
                 )}
               </div>
-            </form>
-          </section>
 
-          <section className="panel-card" aria-labelledby="lista-productos-titulo">
-            <div className="panel-header-row">
-              <h2 id="lista-productos-titulo">Productos ({productos.length})</h2>
-              <div className="live-status-bar">
-                <span
-                  className="live-indicator"
-                  title="Se actualiza automáticamente cada 5 segundos mientras la pestaña está visible y al volver a ella"
-                >
-                  <span
-                    className={`live-dot ${isProductsRefreshing ? 'is-syncing' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>En vivo · {formatTime(lastUpdatedAt)}</span>
-                </span>
+              <footer className="cat-modal-footer">
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => void cargarCatalogo()}
-                  disabled={isRefreshingCatalog}
+                  className="btn btn-outline"
+                  onClick={requestCloseCategoriaModal}
+                  disabled={isSavingCat}
                 >
-                  {isRefreshingCatalog ? 'Actualizando...' : 'Actualizar'}
+                  Cancelar
                 </button>
-              </div>
-            </div>
-
-            <div className="filter-bar">
-              <input
-                type="search"
-                className="filter-input"
-                placeholder="Buscar por nombre o descripción..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Buscar productos"
-              />
-              <select
-                className="select-input filter-select"
-                value={filterCategoriaId}
-                onChange={(e) => setFilterCategoriaId(e.target.value)}
-                aria-label="Filtrar por categoría"
-              >
-                <option value="">Todas las categorías</option>
-                {categorias.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.nombre}
-                  </option>
-                ))}
-              </select>
-              <label className="checkbox-row filter-check">
-                <input
-                  type="checkbox"
-                  checked={soloActivos}
-                  onChange={(e) => setSoloActivos(e.target.checked)}
-                />
-                <span>Solo activos</span>
-              </label>
-            </div>
-
-            {isProductsInitialLoading && productos.length === 0 ? (
-              <p className="empty-state">Cargando productos...</p>
-            ) : productos.length === 0 ? (
-              <p className="empty-state">
-                No se encontraron productos con los filtros actuales.
-              </p>
-            ) : (
-              <div className="table-responsive">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Producto</th>
-                      <th>Categoría</th>
-                      <th>Presentación y precios</th>
-                      <th>Disponible</th>
-                      <th>Estado</th>
-                      <th>Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {productos.map((prod) => {
-                      const kind = classifyProduct(prod.variantes);
-                      const soleVar = prod.variantes.length === 1 ? prod.variantes[0] : null;
-                      const totalDisponible = prod.variantes.reduce(
-                        (sum, v) => sum + v.stockDisponible,
-                        0
-                      );
-
-                      return (
-                        <tr
-                          key={prod.id}
-                          className={editingProductoId === prod.id ? 'row-selected' : ''}
-                        >
-                          <td>
-                            <strong>{prod.nombre}</strong>
-                            {prod.descripcion && (
-                              <div className="cell-subtext">{prod.descripcion}</div>
-                            )}
-                            <div style={{ marginTop: '0.25rem' }}>
-                              {prod.cantidadMinimaMayorista !== null ? (
-                                <span className="pill pill-info">
-                                  {formatMayoristaDesde(prod.cantidadMinimaMayorista)}
-                                </span>
-                              ) : (
-                                <span className="pill pill-muted">Solo minorista</span>
-                              )}
-                            </div>
-                          </td>
-                          <td>
-                            <span className="pill pill-muted">{prod.categoriaNombre}</span>
-                          </td>
-                          <td>
-                            {kind === 'sin_variantes' ? (
-                              <div className="price-cell-stack">
-                                <span className="pill pill-warning">Sin precio configurado</span>
-                                <span className="cell-subtext">No listo para vender</span>
-                              </div>
-                            ) : kind === 'simple' && soleVar ? (
-                              <div className="price-cell-stack">
-                                <div className="price-inline-pair">
-                                  <strong>Min: {formatUsd(soleVar.precioMinorista)}</strong>
-                                  <span>May: {formatUsd(soleVar.precioMayorista)}</span>
-                                </div>
-                                <div className="cell-subtext">
-                                  Producto simple · <code>{soleVar.sku}</code>
-                                </div>
-                              </div>
-                            ) : kind === 'unica_opcion' && soleVar ? (
-                              <div className="price-cell-stack">
-                                <div className="price-inline-pair">
-                                  <strong>Min: {formatUsd(soleVar.precioMinorista)}</strong>
-                                  <span>May: {formatUsd(soleVar.precioMayorista)}</span>
-                                </div>
-                                <div className="cell-subtext">
-                                  <strong>{soleVar.atributo}</strong> · <code>{soleVar.sku}</code>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="price-cell-stack">
-                                <span className="pill pill-info">
-                                  {prod.variantes.length} opciones
-                                </span>
-                                <div className="cell-subtext">
-                                  Min:{' '}
-                                  {formatPriceRange(
-                                    prod.variantes.map((v) => v.precioMinorista)
-                                  )}{' '}
-                                  · May:{' '}
-                                  {formatPriceRange(
-                                    prod.variantes.map((v) => v.precioMayorista)
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {kind === 'sin_variantes' ? (
-                              <span
-                                className="stock-readonly stock-empty"
-                                title="Sin variantes registradas"
-                              >
-                                —
-                              </span>
-                            ) : soleVar ? (
-                              <span
-                                className={`stock-readonly ${
-                                  soleVar.stockDisponible > 0 ? 'stock-available' : 'stock-empty'
-                                }`}
-                                title={`Físico: ${soleVar.stockFisico} · Reservado: ${soleVar.stockReservado}`}
-                              >
-                                {soleVar.stockDisponible}
-                              </span>
-                            ) : (
-                              <span
-                                className={`stock-readonly ${
-                                  totalDisponible > 0 ? 'stock-available' : 'stock-empty'
-                                }`}
-                                title="Stock disponible total entre todas las opciones"
-                              >
-                                {totalDisponible}
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <span className={`pill ${prod.activo ? 'pill-success' : 'pill-muted'}`}>
-                              {prod.activo ? 'Activo' : 'Inactivo'}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="table-actions">
-                              {kind === 'sin_variantes' ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
-                                    onClick={() => openVariantesModal(prod.id, true)}
-                                  >
-                                    Agregar primera variante
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-sm"
-                                    onClick={() => startEditProducto(prod)}
-                                  >
-                                    Editar
-                                  </button>
-                                </>
-                              ) : kind === 'simple' ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
-                                    onClick={() => startEditProducto(prod)}
-                                  >
-                                    Editar
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-sm"
-                                    onClick={() => openVariantesModal(prod.id, false)}
-                                  >
-                                    Agregar opciones
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
-                                    onClick={() => openVariantesModal(prod.id, false)}
-                                  >
-                                    Gestionar variantes
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline btn-sm"
-                                    onClick={() => startEditProducto(prod)}
-                                  >
-                                    Editar
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                <button type="submit" className="btn btn-primary" disabled={isSavingCat}>
+                  {isSavingCat
+                    ? 'Guardando...'
+                    : editingCategoriaId !== null
+                      ? 'Guardar'
+                      : 'Guardar categoría'}
+                </button>
+              </footer>
+            </form>
+          </div>
         </div>
       )}
 
@@ -1451,6 +1574,10 @@ export function CatalogoPage() {
 
       <ConfirmDiscardChangesModal
         isOpen={isDiscardModalOpen}
+        title={discardDialogCopy.title}
+        description={discardDialogCopy.description}
+        keepEditingLabel={discardDialogCopy.keepEditingLabel}
+        discardLabel={discardDialogCopy.discardLabel}
         onKeepEditing={handleKeepEditingDiscardModal}
         onConfirmDiscard={handleConfirmDiscardModal}
       />

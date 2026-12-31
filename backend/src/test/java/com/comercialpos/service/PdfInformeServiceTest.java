@@ -91,6 +91,47 @@ class PdfInformeServiceTest {
             // Bloque 8: Observaciones y paginacion
             assertThat(fullText).contains("Cierre mensual verificado con arqueos completos.");
             assertThat(fullText).contains("Página 1 de " + pages);
+            assertThat(fullText).contains("2 entregas · 7 u.");
+            assertThat(fullText).contains("25 ventas · 30 u.");
+            assertThat(fullText).contains("Turno con arqueo físico finalizado");
+        }
+    }
+
+    @Test
+    void aplicaConcordanciaSingularEnIndicadoresConValorUno() throws Exception {
+        CierreMensualResponse base = buildCierreCompleto(true);
+        CierreMensualResponse singular = new CierreMensualResponse(
+                base.id(), base.numeroInforme(), base.anio(), base.mes(), base.periodoEtiqueta(),
+                base.zonaHoraria(), base.usuarioCierreId(), base.usuarioCierreUsername(),
+                base.usuarioCierreNombre(), base.fechaCierre(),
+                1, new BigDecimal("50.00"),
+                1, new BigDecimal("90.00"),
+                new BigDecimal("140.00"),
+                1,
+                new BigDecimal("50.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+                1, new BigDecimal("40.00"),
+                new BigDecimal("40.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("90.00"),
+                new BigDecimal("90.00"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                1, new BigDecimal("90.00"),
+                1, 1, 2,
+                1, BigDecimal.ZERO,
+                10, 0, 1,
+                true, new BigDecimal("200.00"), new BigDecimal("70.00"),
+                base.observacion(), base.detalleSnapshot()
+        );
+
+        byte[] pdfBytes = pdfInformeService.generarInformeCierreMensual(singular);
+
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            String fullText = extractAllText(reader);
+            assertThat(fullText).contains("1 op. · 2 u.");
+            assertThat(fullText).contains("1 venta · 1 u.");
+            assertThat(fullText).contains("1 entrega · 1 u.");
+            assertThat(fullText).contains("1 venta + 1 abono");
+            assertThat(fullText).doesNotContain("1 entregas");
+            assertThat(fullText).doesNotContain("1 ventas");
+            assertThat(fullText).doesNotContain("1 abonos");
         }
     }
 

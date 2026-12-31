@@ -11,6 +11,7 @@ import { formatUsd, isAtributoEstandar } from '../utils/productPresentation';
 
 export type ExistenciasMode = 'inventario' | 'gerente' | 'cajero';
 type GerenteInventoryOperation = 'entrada' | 'correccion' | 'baja' | null;
+type ExistenciasTab = 'existencias' | 'historial';
 
 interface ExistenciasPageProps {
   mode: ExistenciasMode;
@@ -49,6 +50,7 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
   const canOperateInline = mode === 'gerente';
   const showMovimientosHistory = mode === 'gerente' || mode === 'inventario';
 
+  const [activeTab, setActiveTab] = useState<ExistenciasTab>('existencias');
   const [categorias, setCategorias] = useState<CategoriaItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategoriaId, setFilterCategoriaId] = useState('');
@@ -90,11 +92,63 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
     q: searchQuery,
   });
 
+  const toggleGerenteOp = (op: Exclude<GerenteInventoryOperation, null>) => {
+    setGerenteActiveOp((prev) => {
+      const next = prev === op ? null : op;
+      if (next !== null) {
+        setActiveTab('existencias');
+      }
+      return next;
+    });
+  };
+
+  const handleManualRefresh = () => {
+    void refreshNow();
+    if (activeTab === 'historial') {
+      setHistoryRefreshKey((prev) => prev + 1);
+    }
+  };
+
+  const hasCustomFilters =
+    searchQuery.trim().length > 0 ||
+    filterCategoriaId !== '' ||
+    soloActivas !== (mode === 'cajero') ||
+    soloConStock;
+
   return (
-    <div className="panel-page">
-      <div className="page-header-row">
-        <div className="page-header">
-          <h2>{copy.title}</h2>
+    <div className="panel-page mc-page">
+      <div className="page-header-row mc-top-bar">
+        <div className="mc-header-left">
+          <div className="page-header">
+            <h2>{copy.title}</h2>
+          </div>
+
+          {showMovimientosHistory && (
+            <div
+              className="tab-bar pos-view-tabs"
+              role="tablist"
+              aria-label="Vistas de inventario"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'existencias'}
+                className={`tab-btn ${activeTab === 'existencias' ? 'is-active' : ''}`}
+                onClick={() => setActiveTab('existencias')}
+              >
+                Existencias
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'historial'}
+                className={`tab-btn ${activeTab === 'historial' ? 'is-active' : ''}`}
+                onClick={() => setActiveTab('historial')}
+              >
+                Historial de movimientos
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="live-status-bar">
@@ -109,7 +163,7 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
           <button
             type="button"
             className="btn btn-outline btn-sm"
-            onClick={() => void refreshNow()}
+            onClick={handleManualRefresh}
             disabled={isRefreshing}
           >
             {isRefreshing ? 'Actualizando...' : 'Actualizar'}
@@ -123,8 +177,12 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
               <Link to="/inventario/correcciones" className="btn btn-outline btn-sm">
                 Correcciones
               </Link>
-              <Link to="/inventario/bajas" className="btn btn-outline btn-sm">
-                Bajas por daños
+              <Link
+                to="/inventario/bajas"
+                className="btn btn-outline btn-sm"
+                title="Bajas por daños"
+              >
+                Bajas
               </Link>
             </>
           )}
@@ -134,27 +192,21 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
               <button
                 type="button"
                 className={`btn btn-sm ${gerenteActiveOp === 'entrada' ? 'btn-primary' : 'btn-outline'}`}
-                onClick={() =>
-                  setGerenteActiveOp((prev) => (prev === 'entrada' ? null : 'entrada'))
-                }
+                onClick={() => toggleGerenteOp('entrada')}
               >
                 {gerenteActiveOp === 'entrada' ? 'Ocultar entrada' : 'Entrada'}
               </button>
               <button
                 type="button"
                 className={`btn btn-sm ${gerenteActiveOp === 'correccion' ? 'btn-primary' : 'btn-outline'}`}
-                onClick={() =>
-                  setGerenteActiveOp((prev) => (prev === 'correccion' ? null : 'correccion'))
-                }
+                onClick={() => toggleGerenteOp('correccion')}
               >
                 {gerenteActiveOp === 'correccion' ? 'Ocultar corrección' : 'Corrección'}
               </button>
               <button
                 type="button"
                 className={`btn btn-sm ${gerenteActiveOp === 'baja' ? 'btn-primary' : 'btn-outline'}`}
-                onClick={() =>
-                  setGerenteActiveOp((prev) => (prev === 'baja' ? null : 'baja'))
-                }
+                onClick={() => toggleGerenteOp('baja')}
               >
                 {gerenteActiveOp === 'baja' ? 'Ocultar baja' : 'Baja por daños'}
               </button>
@@ -169,211 +221,240 @@ export function ExistenciasPage({ mode }: ExistenciasPageProps) {
         </div>
       )}
 
-      {canOperateInline && gerenteActiveOp === 'entrada' && (
-        <EntradaInventarioForm
-          variantes={existencias}
-          selectedVarianteId={selectedVarianteId}
-          onSelectVariante={setSelectedVarianteId}
-          onEntryRegistered={async () => {
-            await refreshNow();
-            setHistoryRefreshKey((prev) => prev + 1);
-          }}
-        />
-      )}
-
-      {canOperateInline && gerenteActiveOp === 'correccion' && (
-        <CorreccionInventarioForm
-          variantes={existencias}
-          selectedVarianteId={selectedVarianteId}
-          onSelectVariante={setSelectedVarianteId}
-          onCorreccionRegistered={async () => {
-            await refreshNow();
-            setHistoryRefreshKey((prev) => prev + 1);
-          }}
-        />
-      )}
-
-      {canOperateInline && gerenteActiveOp === 'baja' && (
-        <BajaDanoInventarioForm
-          variantes={existencias}
-          selectedVarianteId={selectedVarianteId}
-          onSelectVariante={setSelectedVarianteId}
-          onBajaRegistered={async () => {
-            await refreshNow();
-            setHistoryRefreshKey((prev) => prev + 1);
-          }}
-        />
-      )}
-
-      <section className="panel-card" aria-labelledby="tabla-existencias-titulo">
-        <div className="panel-header-row">
-          <div>
-            <h2 id="tabla-existencias-titulo">Existencias ({existencias.length})</h2>
-            <p className="panel-description">Disponible = Físico − Reservado</p>
-          </div>
-        </div>
-
-        <div className="filter-bar">
-          <input
-            type="search"
-            className="filter-input"
-            placeholder="Buscar por producto, SKU, atributo o categoría..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Buscar existencias"
-          />
-
-          <select
-            className="select-input filter-select"
-            value={filterCategoriaId}
-            onChange={(e) => setFilterCategoriaId(e.target.value)}
-            aria-label="Filtrar por categoría"
-          >
-            <option value="">Todas las categorías</option>
-            {categorias.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.nombre}
-              </option>
-            ))}
-          </select>
-
-          <label className="checkbox-row filter-check">
-            <input
-              type="checkbox"
-              checked={soloActivas}
-              onChange={(e) => setSoloActivas(e.target.checked)}
+      {activeTab === 'existencias' || !showMovimientosHistory ? (
+        <>
+          {canOperateInline && gerenteActiveOp === 'entrada' && (
+            <EntradaInventarioForm
+              variantes={existencias}
+              selectedVarianteId={selectedVarianteId}
+              onSelectVariante={setSelectedVarianteId}
+              onEntryRegistered={async () => {
+                await refreshNow();
+                setHistoryRefreshKey((prev) => prev + 1);
+              }}
             />
-            <span>Solo activas</span>
-          </label>
+          )}
 
-          <label className="checkbox-row filter-check">
-            <input
-              type="checkbox"
-              checked={soloConStock}
-              onChange={(e) => setSoloConStock(e.target.checked)}
+          {canOperateInline && gerenteActiveOp === 'correccion' && (
+            <CorreccionInventarioForm
+              variantes={existencias}
+              selectedVarianteId={selectedVarianteId}
+              onSelectVariante={setSelectedVarianteId}
+              onCorreccionRegistered={async () => {
+                await refreshNow();
+                setHistoryRefreshKey((prev) => prev + 1);
+              }}
             />
-            <span>Con stock disponible</span>
-          </label>
-        </div>
+          )}
 
-        {isInitialLoading ? (
-          <p className="empty-state">Cargando existencias...</p>
-        ) : existencias.length === 0 ? (
-          <p className="empty-state">
-            No hay variantes que coincidan con los filtros seleccionados.
-          </p>
-        ) : (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Producto</th>
-                  <th>Categoría</th>
-                  <th>Opción / presentación</th>
-                  <th>SKU</th>
-                  {copy.showPrices && (
-                    <>
-                      <th>Minorista</th>
-                      <th>Mayorista</th>
-                    </>
-                  )}
-                  <th>Stock físico</th>
-                  <th>Reservado</th>
-                  <th>Disponible</th>
-                  <th>Estado</th>
-                  {canOperateInline && gerenteActiveOp !== null && <th>Acción</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {existencias.map((item) => {
-                  const activa = item.varianteActiva && item.productoActivo;
-                  return (
-                    <tr
-                      key={item.varianteId}
-                      className={
-                        canOperateInline &&
-                        gerenteActiveOp !== null &&
-                        selectedVarianteId === item.varianteId
-                          ? 'row-selected'
-                          : ''
-                      }
-                    >
-                      <td>
-                        <strong>{item.productoNombre}</strong>
-                      </td>
-                      <td>
-                        <span className="pill pill-muted">{item.categoriaNombre}</span>
-                      </td>
-                      <td>
-                        {isAtributoEstandar(item.atributo) ? (
-                          <span className="pill pill-simple">Estándar</span>
-                        ) : (
-                          item.atributo
-                        )}
-                      </td>
-                      <td>
-                        <code>{item.sku}</code>
-                      </td>
+          {canOperateInline && gerenteActiveOp === 'baja' && (
+            <BajaDanoInventarioForm
+              variantes={existencias}
+              selectedVarianteId={selectedVarianteId}
+              onSelectVariante={setSelectedVarianteId}
+              onBajaRegistered={async () => {
+                await refreshNow();
+                setHistoryRefreshKey((prev) => prev + 1);
+              }}
+            />
+          )}
+
+          <section className="panel-card avc-panel" aria-labelledby="tabla-existencias-titulo">
+            <div className="avc-panel-head">
+              <h3 id="tabla-existencias-titulo">Existencias ({existencias.length})</h3>
+              <div className="avc-summary-pills">
+                <span className="avc-summary-chip">Disponible = Físico − Reservado</span>
+              </div>
+            </div>
+
+            <div className="emp-filter-bar">
+              <div className="emp-search-wrap">
+                <svg
+                  className="ps-search-icon"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input
+                  type="search"
+                  className="search-input emp-search-input"
+                  placeholder="Buscar por producto, SKU, presentación o categoría..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Buscar existencias"
+                />
+              </div>
+
+              <select
+                className="select-input emp-filter-select"
+                value={filterCategoriaId}
+                onChange={(e) => setFilterCategoriaId(e.target.value)}
+                aria-label="Filtrar por categoría"
+              >
+                <option value="">Todas las categorías</option>
+                {categorias.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.nombre}
+                  </option>
+                ))}
+              </select>
+
+              <label className="checkbox-row filter-check">
+                <input
+                  type="checkbox"
+                  checked={soloActivas}
+                  onChange={(e) => setSoloActivas(e.target.checked)}
+                />
+                <span>Solo activas</span>
+              </label>
+
+              <label className="checkbox-row filter-check">
+                <input
+                  type="checkbox"
+                  checked={soloConStock}
+                  onChange={(e) => setSoloConStock(e.target.checked)}
+                />
+                <span>Con stock disponible</span>
+              </label>
+
+              {hasCustomFilters && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setFilterCategoriaId('');
+                    setSoloActivas(mode === 'cajero');
+                    setSoloConStock(false);
+                  }}
+                >
+                  Limpiar
+                </button>
+              )}
+            </div>
+
+            {isInitialLoading && existencias.length === 0 ? (
+              <p className="empty-state">Cargando existencias...</p>
+            ) : existencias.length === 0 ? (
+              <p className="empty-state">
+                No hay variantes que coincidan con los filtros seleccionados.
+              </p>
+            ) : (
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Producto / presentación</th>
+                      <th>Categoría</th>
+                      <th>SKU</th>
                       {copy.showPrices && (
                         <>
-                          <td>{formatUsd(item.precioMinorista)}</td>
-                          <td>{formatUsd(item.precioMayorista)}</td>
+                          <th>Minorista</th>
+                          <th>Mayorista</th>
                         </>
                       )}
-                      <td>
-                        <span className="stock-readonly">{item.stockFisico}</span>
-                      </td>
-                      <td>
-                        <span className="stock-readonly">{item.stockReservado}</span>
-                      </td>
-                      <td>
-                        <span
-                          className={`stock-readonly ${
-                            item.stockDisponible > 0 ? 'stock-available' : 'stock-empty'
-                          }`}
-                        >
-                          {item.stockDisponible}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`pill ${activa ? 'pill-success' : 'pill-muted'}`}>
-                          {activa ? 'Activa' : 'Inactiva'}
-                        </span>
-                      </td>
-                      {canOperateInline && gerenteActiveOp !== null && (
-                        <td>
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            disabled={
-                              !activa ||
-                              (gerenteActiveOp === 'baja' && item.stockDisponible <= 0)
-                            }
-                            onClick={() => setSelectedVarianteId(item.varianteId)}
-                          >
-                            {selectedVarianteId === item.varianteId
-                              ? 'Seleccionada'
-                              : 'Seleccionar'}
-                          </button>
-                        </td>
-                      )}
+                      <th>Stock físico</th>
+                      <th>Reservado</th>
+                      <th>Disponible</th>
+                      <th>Estado</th>
+                      {canOperateInline && gerenteActiveOp !== null && <th>Acción</th>}
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {showMovimientosHistory && (
+                  </thead>
+                  <tbody>
+                    {existencias.map((item) => {
+                      const activa = item.varianteActiva && item.productoActivo;
+                      return (
+                        <tr
+                          key={item.varianteId}
+                          className={
+                            canOperateInline &&
+                            gerenteActiveOp !== null &&
+                            selectedVarianteId === item.varianteId
+                              ? 'row-selected'
+                              : ''
+                          }
+                        >
+                          <td>
+                            <strong>{item.productoNombre}</strong>
+                            <div className="cell-subtext">
+                              {isAtributoEstandar(item.atributo) ? 'Estándar' : item.atributo}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="pill pill-muted">{item.categoriaNombre}</span>
+                          </td>
+                          <td>
+                            <code>{item.sku}</code>
+                          </td>
+                          {copy.showPrices && (
+                            <>
+                              <td className="mc-num">{formatUsd(item.precioMinorista)}</td>
+                              <td className="mc-num">{formatUsd(item.precioMayorista)}</td>
+                            </>
+                          )}
+                          <td>
+                            <span className="stock-readonly mc-num">{item.stockFisico}</span>
+                          </td>
+                          <td>
+                            <span className="stock-readonly mc-num">{item.stockReservado}</span>
+                          </td>
+                          <td>
+                            <span
+                              className={`stock-readonly mc-num ${
+                                item.stockDisponible > 0 ? 'stock-available' : 'stock-empty'
+                              }`}
+                            >
+                              {item.stockDisponible}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`pill ${activa ? 'pill-success' : 'pill-muted'}`}>
+                              {activa ? 'Activa' : 'Inactiva'}
+                            </span>
+                          </td>
+                          {canOperateInline && gerenteActiveOp !== null && (
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                disabled={
+                                  !activa ||
+                                  (gerenteActiveOp === 'baja' && item.stockDisponible <= 0)
+                                }
+                                onClick={() => setSelectedVarianteId(item.varianteId)}
+                              >
+                                {selectedVarianteId === item.varianteId
+                                  ? 'Seleccionada'
+                                  : 'Seleccionar'}
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      ) : (
         <HistorialMovimientosPanel
           variantes={existencias}
           refreshTrigger={historyRefreshKey}
           title={mode === 'gerente' ? 'Movimientos de inventario' : 'Historial de movimientos'}
+          compact
         />
       )}
     </div>
   );
 }
-

@@ -298,7 +298,7 @@ public class PdfInformeService {
                 fonts,
                 "ACTIVIDAD COMPLETADA",
                 formatUsd(cierre.actividadComercialCompletada()),
-                formatInt(cierre.totalOperacionesCompletadas()) + " ops. · "
+                formatCountLabel(cierre.totalOperacionesCompletadas(), "op.", "ops.") + " · "
                         + formatInt(cierre.unidadesComercializadasTotal()) + " u.",
                 ACCENT_BG,
                 NAVY
@@ -307,7 +307,7 @@ public class PdfInformeService {
                 fonts,
                 "VENTAS PRESENCIALES",
                 formatUsd(cierre.totalVentas()),
-                formatInt(cierre.cantidadVentas()) + " ventas · "
+                formatCountLabel(cierre.cantidadVentas(), "venta", "ventas") + " · "
                         + formatInt(cierre.unidadesVentaDirecta()) + " u.",
                 WHITE,
                 SLATE_BLUE
@@ -316,7 +316,7 @@ public class PdfInformeService {
                 fonts,
                 "PLAN SEPARE ENTREGADOS",
                 formatUsd(cierre.totalPlanesEntregados()),
-                formatInt(cierre.cantidadPlanesEntregados()) + " entregas · "
+                formatCountLabel(cierre.cantidadPlanesEntregados(), "entrega", "entregas") + " · "
                         + formatInt(cierre.unidadesPlanSepareEntregado()) + " u.",
                 WHITE,
                 SLATE_BLUE
@@ -325,8 +325,8 @@ public class PdfInformeService {
                 fonts,
                 "RECAUDACIÓN REAL",
                 formatUsd(cierre.totalRecaudado()),
-                formatInt(cierre.cantidadVentas()) + " ventas + "
-                        + formatInt(cierre.cantidadAbonos()) + " abonos",
+                formatCountLabel(cierre.cantidadVentas(), "venta", "ventas") + " + "
+                        + formatCountLabel(cierre.cantidadAbonos(), "abono", "abonos"),
                 ZEBRA_BG,
                 NAVY
         ));
@@ -641,14 +641,18 @@ public class PdfInformeService {
         }
 
         if (!productos.isEmpty()) {
-            addSubSectionTitle(document, fonts, "5.1 Ranking consolidado por producto");
             PdfPTable prodTable = createStandardTable(new float[]{34f, 18f, 20f, 12f, 16f});
-            addTableHeader(prodTable, fonts,
+            prodTable.setSpacingAfter(8f);
+            addTableSubTitleAndHeader(
+                    prodTable,
+                    fonts,
+                    "5.1 Ranking consolidado por producto",
                     new String[]{"Producto / Categoría", "Venta directa", "Plan Separe entr.", "Total uds.", "Valor total"},
                     new int[]{
                             Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
                             Element.ALIGN_RIGHT, Element.ALIGN_RIGHT
-                    });
+                    }
+            );
 
             boolean zebra = false;
             for (CierreMensualDetalleSnapshotDto.ProductoSnapshotDto p : productos) {
@@ -665,18 +669,21 @@ public class PdfInformeService {
                 prodTable.addCell(createCompactCell(formatUsd(p.valorTotal()), fonts.tableCompactBold, bg, Element.ALIGN_RIGHT));
             }
             document.add(prodTable);
-            addSpacer(document, 6f);
         }
 
         if (!variantes.isEmpty()) {
-            addSubSectionTitle(document, fonts, "5.2 Detalle por variante / SKU");
             PdfPTable varTable = createStandardTable(new float[]{16f, 27f, 14f, 11f, 11f, 9f, 12f});
-            addTableHeader(varTable, fonts,
+            varTable.setSpacingAfter(8f);
+            addTableSubTitleAndHeader(
+                    varTable,
+                    fonts,
+                    "5.2 Detalle por variante / SKU",
                     new String[]{"SKU", "Producto / Opción", "Categoría", "Directa", "Separe", "Total u.", "Valor USD"},
                     new int[]{
                             Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_LEFT,
                             Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT
-                    });
+                    }
+            );
 
             boolean zebra = false;
             for (CierreMensualDetalleSnapshotDto.VarianteSnapshotDto v : variantes) {
@@ -696,7 +703,6 @@ public class PdfInformeService {
                 varTable.addCell(createCompactCell(formatUsd(v.valorTotal()), fonts.tableCompactBold, bg, Element.ALIGN_RIGHT));
             }
             document.add(varTable);
-            addSpacer(document, 6f);
         }
     }
 
@@ -723,7 +729,10 @@ public class PdfInformeService {
         summary.addCell(createKpiCell(
                 fonts, "SESIONES CERRADAS",
                 formatInt(cierre.sesionesCajaCerradas()),
-                "Turnos con arqueo físico finalizado", WHITE, NAVY
+                cierre.sesionesCajaCerradas() == 1
+                        ? "Turno con arqueo físico finalizado"
+                        : "Turnos con arqueo físico finalizado",
+                WHITE, NAVY
         ));
         summary.addCell(createKpiCell(
                 fonts, "DIFERENCIA ACUMULADA ARQUEOS",
@@ -829,14 +838,17 @@ public class PdfInformeService {
         if (bajas.isEmpty()) {
             addEmptyNotice(document, fonts, "No se registraron bajas de mercancía por daños en el período.");
         } else {
-            addSubSectionTitle(document, fonts, "Detalle de bajas por productos dañados (PD-07)");
             PdfPTable table = createStandardTable(new float[]{14f, 15f, 23f, 8f, 24f, 16f});
-            addTableHeader(table, fonts,
+            addTableSubTitleAndHeader(
+                    table,
+                    fonts,
+                    "Detalle de bajas por productos dañados (PD-07)",
                     new String[]{"Fecha (ECT)", "SKU", "Producto / Opción", "Uds.", "Motivo registrado", "Responsable"},
                     new int[]{
                             Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_LEFT,
                             Element.ALIGN_RIGHT, Element.ALIGN_LEFT, Element.ALIGN_LEFT
-                    });
+                    }
+            );
 
             boolean zebra = false;
             for (CierreMensualDetalleSnapshotDto.BajaDanoSnapshotDto b : bajas) {
@@ -975,12 +987,25 @@ public class PdfInformeService {
         document.add(header);
     }
 
-    private void addSubSectionTitle(Document document, PdfFonts fonts, String title) throws DocumentException {
-        Paragraph p = new Paragraph(clean(title), fonts.subSectionTitle);
-        p.setSpacingBefore(2f);
-        p.setSpacingAfter(4f);
-        p.setKeepTogether(true);
-        document.add(p);
+    private void addTableSubTitleAndHeader(
+            PdfPTable table,
+            PdfFonts fonts,
+            String subtitle,
+            String[] headers,
+            int[] alignments
+    ) {
+        PdfPCell titleCell = new PdfPCell(new Phrase(clean(subtitle), fonts.subSectionTitle));
+        titleCell.setColspan(headers.length);
+        titleCell.setBorder(Rectangle.NO_BORDER);
+        titleCell.setBackgroundColor(WHITE);
+        titleCell.setPaddingTop(4f);
+        titleCell.setPaddingBottom(9f);
+        titleCell.setPaddingLeft(0f);
+        titleCell.setPaddingRight(0f);
+        table.addCell(titleCell);
+
+        addTableHeader(table, fonts, headers, alignments);
+        table.setHeaderRows(2);
     }
 
     private void addMetaPair(PdfPTable table, PdfFonts fonts, String label, String value) {
@@ -1147,6 +1172,10 @@ public class PdfInformeService {
         DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.US);
         symbols.setGroupingSeparator(',');
         return new DecimalFormat("#,##0", symbols);
+    }
+
+    private static String formatCountLabel(int count, String singular, String plural) {
+        return formatInt(count) + " " + (Math.abs(count) == 1 ? singular : plural);
     }
 
     private static String formatUsd(BigDecimal value) {

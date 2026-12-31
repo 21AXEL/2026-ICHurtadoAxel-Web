@@ -2651,6 +2651,739 @@ input[type='radio'] {
   color: var(--text-main);
 }
 
+/* ============================================================================
+   Fase 9D.3B — Mi Caja compacto para escritorio/laptop (1366x768+)
+   ============================================================================ */
+.mc-page {
+  gap: 0.9rem;
+}
+
+.mc-top-bar {
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.mc-header-left {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.mc-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-align-right {
+  text-align: right;
+}
+
+.mc-turno-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.mc-closed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mc-closed-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.mc-summary-card,
+.mc-arqueo-card {
+  padding: 1.05rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.mc-shift-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mc-shift-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.mc-shift-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.mc-shift-meta {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.mc-shift-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.mc-finance-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr);
+  gap: 0.9rem;
+  align-items: stretch;
+}
+
+.mc-finance-group {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.mc-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mc-group-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.mc-cash-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.mc-electronic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  flex: 1;
+}
+
+.mc-kpi-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 9px;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.mc-kpi-hero {
+  border-color: #93c5fd;
+  border-top: 3px solid var(--primary);
+  background: #f8fbff;
+}
+
+.mc-kpi-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.mc-kpi-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+
+.mc-kpi-hero .mc-kpi-value {
+  font-size: 1.32rem;
+  color: var(--primary);
+}
+
+.mc-kpi-sub {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+/* Arqueo desplegable compacto */
+.mc-arqueo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mc-arqueo-title-group {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.mc-arqueo-title-group h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.mc-arqueo-inline-metrics {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.mc-arqueo-inline-metrics strong {
+  color: var(--text-main);
+}
+
+.mc-arqueo-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.mc-arqueo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mc-arqueo-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.mc-denom-group {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mc-denom-group-head {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) 76px minmax(78px, auto);
+  gap: 0.5rem;
+  padding: 0 0.5rem 0.25rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mc-denom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mc-denom-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) 76px minmax(78px, auto);
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+}
+
+.mc-denom-label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  color: var(--text-main);
+}
+
+.mc-denom-label span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.mc-denom-input {
+  width: 100%;
+  text-align: center;
+  padding: 0.28rem 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  background: var(--bg-card);
+  color: var(--text-main);
+}
+
+.mc-denom-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
+.mc-denom-subtotal {
+  text-align: right;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.mc-arqueo-footer {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.mc-confirm-count-row {
+  padding: 0.55rem 0.75rem;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  font-size: 0.86rem;
+  color: var(--text-main);
+}
+
+.mc-obs-field {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.mc-arqueo-submit {
+  flex-shrink: 0;
+}
+
+/* Historial compacto y modales de Mi Caja */
+.mc-history-filters {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.mc-diff-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.mc-close-modal {
+  max-width: 560px;
+}
+
+.mc-history-modal {
+  max-width: 820px;
+}
+
+.mc-modal-header-compact {
+  padding: 0.95rem 1.25rem;
+}
+
+.mc-modal-header-compact h2 {
+  font-size: 1.1rem;
+}
+
+.mc-modal-body-compact {
+  padding: 1rem 1.25rem 1.15rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.mc-review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem 0.9rem;
+  margin: 0;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+}
+
+.mc-review-grid dt {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.mc-review-grid dd {
+  margin: 0.12rem 0 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.mc-review-note {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.mc-review-table-wrap {
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.mc-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mc-embedded-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+/* Fase 9D.3C — Supervisión compacta de Ventas y Caja (Gerente) */
+.avc-panel {
+  padding: 1.05rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.avc-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.avc-panel-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.avc-summary-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.avc-summary-chip {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 0.24rem 0.65rem;
+}
+
+.avc-summary-chip strong {
+  color: var(--text-main);
+}
+
+.avc-inline-meta {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.avc-ref-inline {
+  margin-left: 0.35rem;
+  font-size: 0.74rem;
+  max-width: 110px;
+  display: inline-block;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.avc-mini-pill {
+  margin-left: 0.35rem;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.4rem;
+}
+
+/* Fase 9D.3D.1 — Catálogo del Gerente compacto (tablas amplias + modales) */
+.cat-row-tags {
+  margin-top: 0.22rem;
+}
+
+.cat-sku-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.cat-sku-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.cat-sku-chips code {
+  font-size: 0.76rem;
+}
+
+.cat-form-modal {
+  max-width: 660px;
+}
+
+.cat-category-modal {
+  max-width: 460px;
+}
+
+.cat-modal-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.cat-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 0.9rem;
+}
+
+.cat-modal-footer {
+  padding: 0.8rem 1.25rem;
+  border-top: 1px solid var(--border-subtle);
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  flex-shrink: 0;
+}
+
+/* Fase 9D.3D.2 — Gestión de empleados compacta (tabla amplia + modales uniformes) */
+.emp-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.emp-search-wrap {
+  position: relative;
+  flex: 1 1 280px;
+  min-width: 220px;
+}
+
+.emp-search-input {
+  min-height: 40px;
+  padding-left: 2.4rem;
+}
+
+.emp-filter-select {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 176px;
+  max-width: 240px;
+  min-height: 40px;
+}
+
+.emp-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.emp-modal {
+  max-width: 500px;
+}
+
+.emp-modal-sm {
+  max-width: 480px;
+}
+
+.emp-identity-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.emp-identity-bar strong {
+  color: var(--text-main);
+}
+
+/* Fase 9D.3E.1 — Entradas de mercancía compactas (base reutilizable para Inventario) */
+.inv-entry-modal {
+  max-width: 540px;
+}
+
+.inv-modal-search-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.inv-modal-search-icon {
+  position: absolute;
+  left: 0.82rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  display: block;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.field-group .inv-modal-search-wrap input.inv-modal-search-input {
+  height: 40px;
+  min-height: 40px;
+  padding-left: 2.4rem;
+}
+
+.inv-variant-summary {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.inv-variant-summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.inv-stock-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.inv-stock-grid dt {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.inv-stock-grid dd {
+  margin: 0.12rem 0 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.inv-preview-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  font-size: 0.84rem;
+  color: var(--text-main);
+}
+
+.inv-preview-strip.is-negative {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.inv-preview-strip.is-warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+}
+
+.inv-preview-strip.is-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.inv-success-summary {
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 680px) {
+  .cat-modal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1180px) {
+  .mc-finance-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .mc-cash-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 780px) {
+  .mc-arqueo-columns,
+  .mc-cash-grid,
+  .mc-electronic-grid,
+  .mc-review-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 /* Acciones de tabla en Gestion de empleados */
 .table-actions-group {

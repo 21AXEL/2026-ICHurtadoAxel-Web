@@ -10,6 +10,7 @@ interface DetalleSesionCajaCardProps {
   detail: DetalleSesionCaja;
   title?: string;
   isCloseConfirmation?: boolean;
+  embedded?: boolean;
   onClose?: () => void;
   closeLabel?: string;
 }
@@ -31,6 +32,7 @@ export function DetalleSesionCajaCard({
   detail,
   title,
   isCloseConfirmation = false,
+  embedded = false,
   onClose,
   closeLabel = 'Cerrar detalle',
 }: DetalleSesionCajaCardProps) {
@@ -56,31 +58,37 @@ export function DetalleSesionCajaCard({
 
   return (
     <section
-      className={`panel-card ${isCloseConfirmation ? 'venta-confirm-card' : ''}`}
+      className={
+        embedded
+          ? 'mc-embedded-detail'
+          : `panel-card ${isCloseConfirmation ? 'venta-confirm-card' : ''}`
+      }
       aria-labelledby={`detalle-sesion-${sesion.id}`}
     >
-      <div className="panel-header-row">
-        <div>
-          <div className="modal-meta-row" style={{ marginBottom: '0.35rem' }}>
-            <span className={`pill ${esCerrada ? 'pill-muted' : 'pill-success'}`}>
-              {sesion.estado}
-            </span>
-            {esCerrada && cuadreFinal && (
-              <span className={getCuadrePillClass(cuadreFinal)}>
-                {getCuadreLabel(cuadreFinal)}
+      {!embedded && (
+        <div className="panel-header-row">
+          <div>
+            <div className="modal-meta-row" style={{ marginBottom: '0.35rem' }}>
+              <span className={`pill ${esCerrada ? 'pill-muted' : 'pill-success'}`}>
+                {sesion.estado}
               </span>
-            )}
+              {esCerrada && cuadreFinal && (
+                <span className={getCuadrePillClass(cuadreFinal)}>
+                  {getCuadreLabel(cuadreFinal)}
+                </span>
+              )}
+            </div>
+            <h2 id={`detalle-sesion-${sesion.id}`}>
+              {title ?? `Sesión de caja #${sesion.id}`}
+            </h2>
           </div>
-          <h2 id={`detalle-sesion-${sesion.id}`}>
-            {title ?? `Sesión de caja #${sesion.id}`}
-          </h2>
+          {onClose && (
+            <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
+              {closeLabel}
+            </button>
+          )}
         </div>
-        {onClose && (
-          <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
-            {closeLabel}
-          </button>
-        )}
-      </div>
+      )}
 
       <dl className="caja-detail-grid">
         <div className="caja-detail-item">

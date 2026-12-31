@@ -25,8 +25,9 @@ vi.mock('../../services/catalogoService', async (importOriginal) => {
 function buildInitialData(): { categorias: CategoriaItem[]; productos: ProductoItem[] } {
   const categorias: CategoriaItem[] = [
     { id: 1, nombre: 'Calzado', prefijoSku: 'CAL', activa: true },
+    { id: 2, nombre: 'Hogar', prefijoSku: 'HOG', activa: true },
   ];
-  const variantes: VarianteItem[] = [
+  const variantesZapato: VarianteItem[] = [
     {
       id: 1,
       productoId: 1,
@@ -58,6 +59,21 @@ function buildInitialData(): { categorias: CategoriaItem[]; productos: ProductoI
       activo: true,
     },
   ];
+  const varianteSimple: VarianteItem = {
+    id: 2,
+    productoId: 2,
+    productoNombre: 'Ventilador de mesa',
+    categoriaNombre: 'Hogar',
+    sku: 'HOG-000001',
+    atributo: 'Estándar',
+    precioMinorista: 35,
+    precioMayorista: 30,
+    productoCantidadMinimaMayorista: null,
+    stockFisico: 4,
+    stockReservado: 0,
+    stockDisponible: 4,
+    activo: true,
+  };
   const productos: ProductoItem[] = [
     {
       id: 1,
@@ -69,13 +85,25 @@ function buildInitialData(): { categorias: CategoriaItem[]; productos: ProductoI
       activo: true,
       cantidadMinimaMayorista: 3,
       creadoEn: '2026-12-30T10:00:00-05:00',
-      variantes,
+      variantes: variantesZapato,
+    },
+    {
+      id: 2,
+      categoriaId: 2,
+      categoriaNombre: 'Hogar',
+      categoriaPrefijoSku: 'HOG',
+      nombre: 'Ventilador de mesa',
+      descripcion: '3 velocidades',
+      activo: true,
+      cantidadMinimaMayorista: null,
+      creadoEn: '2026-12-30T11:00:00-05:00',
+      variantes: [varianteSimple],
     },
   ];
   return { categorias, productos };
 }
 
-describe('CatalogoPage + VariantesModal — interacción real y reglas de hooks (Fase 9D.2B.2)', () => {
+describe('CatalogoPage + VariantesModal — catálogo compacto, modales y reglas de hooks (Fases 9D.2B.2 y 9D.3D.1)', () => {
   let categoriasState: CategoriaItem[];
   let productosState: ProductoItem[];
   let windowConfirmSpy: MockInstance<(message?: string) => boolean>;
@@ -86,9 +114,18 @@ describe('CatalogoPage + VariantesModal — interacción real y reglas de hooks 
     productosState = seed.productos;
 
     vi.mocked(catalogoService.listarCategorias).mockImplementation(async () => [...categoriasState]);
-    vi.mocked(catalogoService.listarProductos).mockImplementation(async () =>
-      productosState.map((p) => ({ ...p, variantes: [...p.variantes] }))
-    );
+    vi.mocked(catalogoService.listarProductos).mockImplementation(async (params) => {
+      return productosState
+        .filter((p) => !params?.categoriaId || p.categoriaId === params.categoriaId)
+        .filter((p) => !params?.soloActivos || p.activo)
+        .filter(
+          (p) =>
+            !params?.q ||
+            p.nombre.toLowerCase().includes(params.q.toLowerCase()) ||
+            (p.descripcion ?? '').toLowerCase().includes(params.q.toLowerCase())
+        )
+        .map((p) => ({ ...p, variantes: [...p.variantes] }));
+    });
 
     windowConfirmSpy = vi.spyOn(window, 'confirm').mockImplementation(() => {
       throw new Error('window.confirm no debe invocarse en los flujos internos del catálogo');
@@ -100,7 +137,7 @@ describe('CatalogoPage + VariantesModal — interacción real y reglas de hooks 
     vi.restoreAllMocks();
   });
 
-  it('reproduce el ciclo completo de Gestionar variantes sin Error #310, con modal de descarte y SKU automático', async () => {
+  it('muestra tabla amplia sin formulario permanente, permite crear/editar producto en modal, recuperar guardado parcial y filtrar', async () => {
     const user = userEvent.setup();
 
     render(
@@ -109,12 +146,162 @@ describe('CatalogoPage + VariantesModal — interacción real y reglas de hooks 
       </MemoryRouter>
     );
 
-    // 1. Catálogo renderiza correctamente con el producto existente
+    // 1. Tabla amplia visible sin formulario permanente en pantalla
+    expect(await screen.findByText('Zapatos deportivos negros')).toBeTruthy();
+    expect(screen.getByText('Ventilador de mesa')).toBeTruthy();
+    expect(screen.queryByLabelText('Nombre del producto')).toBeNull();
+
+    // 2. Filtros y búsqueda existentes siguen funcionando
+    await user.selectOptions(screen.getByLabelText('Filtrar por categoría'), '2');
+    await waitFor(() => {
+      expect(screen.queryByText('Zapatos deportivos negros')).toBeNull();
+    });
+    expect(screen.getByText('Ventilador de mesa')).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText('Filtrar por categoría'), '');
     expect(await screen.findByText('Zapatos deportivos negros')).toBeTruthy();
 
-    // 2 & 3. Abrir «Gestionar variantes» (transición producto=null -> producto definido, sin Error #310)
-    await user.click(screen.getByRole('button', { name: 'Gestionar variantes' }));
+    // 3. Abrir «+ Nuevo producto» y cerrar sin cambios (sin modal de descarte)
+    await user.click(screen.getByRole('button', { name: '+ Nuevo producto' }));
+    const createDialog = await screen.findByRole('dialog', { name: 'Nuevo producto' });
+    await user.click(within(createDialog).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Nuevo producto' })).toBeNull();
 
+    // 4. Abrir «+ Nuevo producto», escribir cambios, probar modal de descarte y luego crear sin enviar SKU
+    await user.click(screen.getByRole('button', { name: '+ Nuevo producto' }));
+    const prodDialog = await screen.findByRole('dialog', { name: 'Nuevo producto' });
+    await user.selectOptions(within(prodDialog).getByLabelText('Categoría'), '1');
+    expect(within(prodDialog).getByText('SKU automático · CAL')).toBeTruthy();
+    expect(within(prodDialog).queryByLabelText(/SKU único/i)).toBeNull();
+
+    await user.type(within(prodDialog).getByLabelText('Nombre del producto'), 'Botín urbano');
+    await user.type(within(prodDialog).getByLabelText(/Precio minorista/i), '40.00');
+    await user.type(within(prodDialog).getByLabelText(/Precio mayorista/i), '34.00');
+
+    // Cancelar con cambios -> muestra modal profesional y «Seguir editando» conserva datos
+    await user.click(within(prodDialog).getByRole('button', { name: 'Cancelar' }));
+    const discardModal = await screen.findByRole('alertdialog');
+    expect(within(discardModal).getByText('¿Descartar los cambios?')).toBeTruthy();
+    await user.click(within(discardModal).getByRole('button', { name: 'Seguir editando' }));
+    expect(
+      (within(prodDialog).getByLabelText('Nombre del producto') as HTMLInputElement).value
+    ).toBe('Botín urbano');
+
+    // 5. Recuperación ante guardado parcial: crearProducto triunfa, crearVariante falla 1ra vez y triunfa en reintento sin duplicar producto
+    vi.mocked(catalogoService.crearProducto).mockImplementationOnce(async (payload) => {
+      const created: ProductoItem = {
+        id: 10,
+        categoriaId: payload.categoriaId,
+        categoriaNombre: 'Calzado',
+        categoriaPrefijoSku: 'CAL',
+        nombre: payload.nombre,
+        descripcion: payload.descripcion ?? null,
+        activo: true,
+        cantidadMinimaMayorista: payload.cantidadMinimaMayorista ?? null,
+        creadoEn: '2026-12-31T12:00:00-05:00',
+        variantes: [],
+      };
+      productosState.push(created);
+      return created;
+    });
+
+    vi.mocked(catalogoService.crearVariante)
+      .mockRejectedValueOnce(new ApiError(500, 'Fallo temporal creando variante'))
+      .mockImplementationOnce(async (_productId, payload) => {
+        expect('sku' in payload).toBe(false);
+        const created: VarianteItem = {
+          id: 50,
+          productoId: 10,
+          productoNombre: 'Botín urbano',
+          categoriaNombre: 'Calzado',
+          sku: 'CAL-000002',
+          atributo: payload.atributo ?? 'Estándar',
+          precioMinorista: payload.precioMinorista,
+          precioMayorista: payload.precioMayorista,
+          productoCantidadMinimaMayorista: null,
+          stockFisico: 0,
+          stockReservado: 0,
+          stockDisponible: 0,
+          activo: true,
+        };
+        const target = productosState.find((p) => p.id === 10);
+        target?.variantes.push(created);
+        return created;
+      });
+
+    await user.click(within(prodDialog).getByRole('button', { name: 'Guardar producto' }));
+    expect(await within(prodDialog).findByText('Fallo temporal creando variante')).toBeTruthy();
+    expect(within(prodDialog).getByText(/Guardado parcial:/i)).toBeTruthy();
+
+    // Intentar cancelar durante guardado parcial -> aviso honesto del estado parcial
+    await user.click(within(prodDialog).getByRole('button', { name: 'Cancelar' }));
+    const partialDiscard = await screen.findByRole('alertdialog');
+    expect(within(partialDiscard).getByText('¿Salir sin completar la variante?')).toBeTruthy();
+    await user.click(within(partialDiscard).getByRole('button', { name: 'Seguir completando' }));
+
+    // Reintentar guarda SOLO la variante sin duplicar el producto
+    await user.click(within(prodDialog).getByRole('button', { name: 'Guardar variante' }));
+    expect(catalogoService.crearProducto).toHaveBeenCalledTimes(1);
+    expect(catalogoService.crearVariante).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Completar primera variante' })).toBeNull();
+    });
+    expect(
+      await screen.findByText('Variante guardada (Estándar). Código generado: CAL-000002.')
+    ).toBeTruthy();
+
+    // 6. Editar producto simple en modal (SKU no editable y sin enviar sku)
+    vi.mocked(catalogoService.actualizarProducto).mockResolvedValueOnce({
+      ...productosState[1],
+      nombre: 'Ventilador de mesa Pro',
+    });
+    vi.mocked(catalogoService.actualizarVariante).mockImplementationOnce(async (_id, payload) => {
+      expect('sku' in payload).toBe(false);
+      return { ...productosState[1].variantes[0], precioMinorista: payload.precioMinorista };
+    });
+
+    const editButtons = screen.getAllByRole('button', { name: 'Editar' });
+    await user.click(editButtons[1]);
+    const editDialog = await screen.findByRole('dialog', { name: 'Editar producto' });
+    expect(within(editDialog).getByText('HOG-000001')).toBeTruthy();
+    expect(within(editDialog).getByText('SKU no editable')).toBeTruthy();
+
+    const nameInput = within(editDialog).getByLabelText('Nombre del producto');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Ventilador de mesa Pro');
+    await user.click(within(editDialog).getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Editar producto' })).toBeNull();
+    });
+    expect(
+      await screen.findByText('Producto simple "Ventilador de mesa Pro" actualizado (HOG-000001).')
+    ).toBeTruthy();
+
+    expect(windowConfirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('reproduce el ciclo completo de Gestionar variantes sin Error #310 y sin modales anidados', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/admin/catalogo']}>
+        <CatalogoPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Zapatos deportivos negros')).toBeTruthy();
+
+    // Abrir Editar producto (múltiples presentaciones) y saltar a Gestionar variantes cerrando el modal de producto primero
+    const editButtons = screen.getAllByRole('button', { name: 'Editar' });
+    await user.click(editButtons[0]);
+    const editDialog = await screen.findByRole('dialog', { name: 'Editar producto' });
+    await user.click(
+      within(editDialog).getByRole('button', { name: 'Gestionar variantes y precios' })
+    );
+
+    // El modal de producto se cerró antes de abrir VariantesModal (sin modales anidados)
+    expect(screen.queryByRole('dialog', { name: 'Editar producto' })).toBeNull();
     const variantesDialog = await screen.findByRole('dialog', {
       name: 'Zapatos deportivos negros',
     });
@@ -122,151 +309,80 @@ describe('CatalogoPage + VariantesModal — interacción real y reglas de hooks 
     expect(within(variantesDialog).getByText('ZAP-NEG-39')).toBeTruthy();
     expect(within(variantesDialog).getByText('CAL-000001')).toBeTruthy();
 
-    // 4 & 5. Abrir «+ Nueva variante» y modificar campos (sin campo manual de SKU)
+    // Abrir Nueva variante, escribir y probar Volver -> modal de descarte -> Seguir editando -> Descartar
     await user.click(within(variantesDialog).getByRole('button', { name: '+ Nueva variante' }));
-    expect(within(variantesDialog).getByText('SKU automático · CAL')).toBeTruthy();
-    expect(within(variantesDialog).queryByLabelText(/SKU único/i)).toBeNull();
-
     const atributoInput = within(variantesDialog).getByLabelText(/Opción \/ presentación/i);
-    const minoristaInput = within(variantesDialog).getByLabelText(/Precio minorista/i);
-    const mayoristaInput = within(variantesDialog).getByLabelText(/Precio mayorista/i);
-
     await user.type(atributoInput, 'Negro / Talla 42');
-    await user.type(minoristaInput, '26.00');
-    await user.type(mayoristaInput, '22.00');
-
-    // 6 & 7. Pulsar «Volver a variantes» -> abre modal personalizado de cambios sin guardar
     await user.click(within(variantesDialog).getByRole('button', { name: /Volver a variantes/i }));
 
-    const discardDialog = await screen.findByRole('alertdialog');
-    expect(within(discardDialog).getByText('¿Descartar los cambios?')).toBeTruthy();
-    expect(
-      within(discardDialog).getByText(
-        'Tienes información sin guardar. Si sales, perderás esos cambios.'
-      )
-    ).toBeTruthy();
-
-    // 8. Pulsar «Seguir editando» y verificar que los valores permanecen intactos
-    await user.click(within(discardDialog).getByRole('button', { name: 'Seguir editando' }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const discard1 = await screen.findByRole('alertdialog');
+    await user.click(within(discard1).getByRole('button', { name: 'Seguir editando' }));
     expect((atributoInput as HTMLInputElement).value).toBe('Negro / Talla 42');
-    expect((minoristaInput as HTMLInputElement).value).toBe('26.00');
-    expect((mayoristaInput as HTMLInputElement).value).toBe('22.00');
 
-    // 9. Pulsar «Volver a variantes» -> «Descartar cambios» y volver al listado
     await user.click(within(variantesDialog).getByRole('button', { name: /Volver a variantes/i }));
-    const discardDialog2 = await screen.findByRole('alertdialog');
-    await user.click(within(discardDialog2).getByRole('button', { name: 'Descartar cambios' }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const discard2 = await screen.findByRole('alertdialog');
+    await user.click(within(discard2).getByRole('button', { name: 'Descartar cambios' }));
     expect(within(variantesDialog).getByText(/Variantes registradas \(2\)/i)).toBeTruthy();
 
-    // 10. Cerrar modal sin cambios (sin advertencia) y volver a abrir «Gestionar variantes»
-    await user.click(within(variantesDialog).getByRole('button', { name: 'Cerrar ventana de variantes' }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // Cerrar y volver a abrir Gestionar variantes varias veces sin errores de hooks
+    await user.click(
+      within(variantesDialog).getByRole('button', { name: 'Cerrar ventana de variantes' })
+    );
     expect(screen.queryByRole('dialog', { name: 'Zapatos deportivos negros' })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Gestionar variantes' }));
-    const reopenedDialog = await screen.findByRole('dialog', {
-      name: 'Zapatos deportivos negros',
-    });
+    const gestionarBtns = screen.getAllByRole('button', { name: 'Gestionar variantes' });
+    await user.click(gestionarBtns[0]);
+    const reopened = await screen.findByRole('dialog', { name: 'Zapatos deportivos negros' });
 
-    // 11. Editar variante histórica existente (ZAP-NEG-39) -> SKU no editable
-    const editButtons = within(reopenedDialog).getAllByRole('button', { name: 'Editar' });
-    await user.click(editButtons[0]);
-    expect(within(reopenedDialog).getByText('ZAP-NEG-39')).toBeTruthy();
-    expect(within(reopenedDialog).getByText('SKU no editable')).toBeTruthy();
+    // Editar variante histórica y probar Escape
+    await user.click(within(reopened).getAllByRole('button', { name: 'Editar' })[0]);
+    expect(within(reopened).getByText('SKU no editable')).toBeTruthy();
+    const editMin = within(reopened).getByLabelText(/Precio minorista/i);
+    await user.clear(editMin);
+    await user.type(editMin, '27.50');
 
-    const editMinorista = within(reopenedDialog).getByLabelText(/Precio minorista/i);
-    await user.clear(editMinorista);
-    await user.type(editMinorista, '27.50');
-
-    // 12a. Pulsar Escape con cambios -> abre advertencia; segundo Escape cancela descarte conservando datos
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(await screen.findByRole('alertdialog')).toBeTruthy();
-
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
     });
-    expect((editMinorista as HTMLInputElement).value).toBe('27.50');
+    expect((editMin as HTMLInputElement).value).toBe('27.50');
 
-    // 12b. Pulsar X -> «Descartar cambios» cierra el modal completo
-    await user.click(
-      within(reopenedDialog).getByRole('button', { name: 'Cerrar ventana de variantes' })
-    );
-    const closeDiscardDialog = await screen.findByRole('alertdialog');
-    await user.click(within(closeDiscardDialog).getByRole('button', { name: 'Descartar cambios' }));
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: 'Zapatos deportivos negros' })).toBeNull();
+    // Guardar edición exitosamente -> no aparece aviso al cerrar
+    vi.mocked(catalogoService.actualizarVariante).mockResolvedValueOnce({
+      ...productosState[0].variantes[0],
+      precioMinorista: 27.5,
     });
-
-    // 13. Guardado exitoso de nueva variante: sin enviar `sku`, muestra código generado y cierra sin advertencia
-    vi.mocked(catalogoService.crearVariante).mockImplementationOnce(async (_prodId, payload) => {
-      expect('sku' in payload).toBe(false);
-      const created: VarianteItem = {
-        id: 4,
-        productoId: 1,
-        productoNombre: 'Zapatos deportivos negros',
-        categoriaNombre: 'Calzado',
-        sku: 'CAL-000002',
-        atributo: payload.atributo ?? 'Estándar',
-        precioMinorista: payload.precioMinorista,
-        precioMayorista: payload.precioMayorista,
-        productoCantidadMinimaMayorista: 3,
-        stockFisico: 0,
-        stockReservado: 0,
-        stockDisponible: 0,
-        activo: true,
-      };
-      productosState[0].variantes.push(created);
-      return created;
-    });
-
-    await user.click(screen.getByRole('button', { name: 'Gestionar variantes' }));
-    const saveDialog = await screen.findByRole('dialog', { name: 'Zapatos deportivos negros' });
-    await user.click(within(saveDialog).getByRole('button', { name: '+ Nueva variante' }));
-    await user.type(within(saveDialog).getByLabelText(/Opción \/ presentación/i), 'Negro / Talla 42');
-    await user.type(within(saveDialog).getByLabelText(/Precio minorista/i), '25.00');
-    await user.type(within(saveDialog).getByLabelText(/Precio mayorista/i), '21.00');
-    await user.click(within(saveDialog).getByRole('button', { name: 'Guardar' }));
-
+    await user.click(within(reopened).getByRole('button', { name: 'Guardar' }));
     expect(
-      await within(saveDialog).findByText(
-        'Variante guardada (Negro / Talla 42). Código generado: CAL-000002.'
-      )
+      await within(reopened).findByText('Variante ZAP-NEG-39 actualizada correctamente.')
     ).toBeTruthy();
-
-    // Cerrar inmediatamente tras guardar -> NO debe mostrar advertencia de descarte
-    await user.click(within(saveDialog).getByRole('button', { name: 'Cerrar ventana de variantes' }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.queryByRole('dialog', { name: 'Zapatos deportivos negros' })).toBeNull();
-
-    // 14. Simular fallo de guardado -> conserva los valores ingresados en el formulario
-    vi.mocked(catalogoService.crearVariante).mockRejectedValueOnce(
-      new ApiError(500, 'Error temporal del servidor')
+    await user.click(
+      within(reopened).getByRole('button', { name: 'Cerrar ventana de variantes' })
     );
-
-    await user.click(screen.getByRole('button', { name: 'Gestionar variantes' }));
-    const failDialog = await screen.findByRole('dialog', { name: 'Zapatos deportivos negros' });
-    await user.click(within(failDialog).getByRole('button', { name: '+ Nueva variante' }));
-    const failAtributo = within(failDialog).getByLabelText(/Opción \/ presentación/i);
-    const failMin = within(failDialog).getByLabelText(/Precio minorista/i);
-    const failMay = within(failDialog).getByLabelText(/Precio mayorista/i);
-    await user.type(failAtributo, 'Negro / Talla 43');
-    await user.type(failMin, '29.00');
-    await user.type(failMay, '24.00');
-    await user.click(within(failDialog).getByRole('button', { name: 'Guardar' }));
-
-    expect(await within(failDialog).findByText('Error temporal del servidor')).toBeTruthy();
-    expect((failAtributo as HTMLInputElement).value).toBe('Negro / Talla 43');
-    expect((failMin as HTMLInputElement).value).toBe('29.00');
-    expect((failMay as HTMLInputElement).value).toBe('24.00');
-
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(windowConfirmSpy).not.toHaveBeenCalled();
   });
 
-  it('protege cambios sin guardar al cambiar de pestaña en CatalogoPage usando el modal personalizado', async () => {
+  it('cambia a pestaña Categorías con tabla completa y permite crear y editar categoría en modal compacto', async () => {
     const user = userEvent.setup();
+
+    vi.mocked(catalogoService.crearCategoria).mockImplementationOnce(async (payload) => {
+      const created: CategoriaItem = {
+        id: 3,
+        nombre: payload.nombre,
+        prefijoSku: 'MAQ',
+        activa: true,
+      };
+      categoriasState.push(created);
+      return created;
+    });
+    vi.mocked(catalogoService.actualizarCategoria).mockImplementationOnce(async (id, payload) => {
+      const target = categoriasState.find((c) => c.id === id)!;
+      target.nombre = payload.nombre;
+      return { ...target };
+    });
 
     render(
       <MemoryRouter initialEntries={['/admin/catalogo']}>
@@ -276,26 +392,42 @@ describe('CatalogoPage + VariantesModal — interacción real y reglas de hooks 
 
     expect(await screen.findByText('Zapatos deportivos negros')).toBeTruthy();
 
-    // Escribir en Nuevo producto
-    await user.type(screen.getByLabelText('Nombre del producto'), 'Botín de prueba');
-
-    // Intentar cambiar a pestaña Categorías -> muestra modal personalizado
     await user.click(screen.getByRole('tab', { name: /Categorías/i }));
-    const alert = await screen.findByRole('alertdialog');
-    expect(within(alert).getByText('¿Descartar los cambios?')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Categorías (2)' })).toBeTruthy();
+    // Sin formulario permanente en la pestaña Categorías
+    expect(screen.queryByLabelText('Nombre de la categoría')).toBeNull();
 
-    // Seguir editando conserva el texto
-    await user.click(within(alert).getByRole('button', { name: 'Seguir editando' }));
-    expect((screen.getByLabelText('Nombre del producto') as HTMLInputElement).value).toBe(
-      'Botín de prueba'
-    );
+    // Crear nueva categoría desde modal
+    await user.click(screen.getByRole('button', { name: '+ Nueva categoría' }));
+    const catDialog = await screen.findByRole('dialog', { name: 'Nueva categoría' });
+    expect(within(catDialog).getByText('Prefijo SKU automático')).toBeTruthy();
+    await user.type(within(catDialog).getByLabelText('Nombre de la categoría'), 'Maquillaje');
+    await user.click(within(catDialog).getByRole('button', { name: 'Guardar categoría' }));
 
-    // Descartar cambios limpia y cambia a Categorías
-    await user.click(screen.getByRole('tab', { name: /Categorías/i }));
-    const alert2 = await screen.findByRole('alertdialog');
-    await user.click(within(alert2).getByRole('button', { name: 'Descartar cambios' }));
-    expect(await screen.findByText('Prefijo SKU')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Nueva categoría' })).toBeNull();
+    });
+    expect(
+      await screen.findByText('Categoría "Maquillaje" creada. Prefijo SKU: MAQ.')
+    ).toBeTruthy();
+
+    // Editar categoría existente: prefijo SKU en solo lectura (No editable)
+    await user.click(screen.getAllByRole('button', { name: 'Editar' })[0]);
+    const editCatDialog = await screen.findByRole('dialog', { name: 'Editar categoría' });
+    expect(within(editCatDialog).getByText('CAL')).toBeTruthy();
+    expect(within(editCatDialog).getByText('No editable')).toBeTruthy();
+
+    const catNameInput = within(editCatDialog).getByLabelText('Nombre de la categoría');
+    await user.clear(catNameInput);
+    await user.type(catNameInput, 'Calzado Urbano');
+    await user.click(within(editCatDialog).getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Editar categoría' })).toBeNull();
+    });
+    expect(
+      await screen.findByText('Categoría "Calzado Urbano" actualizada (prefijo CAL).')
+    ).toBeTruthy();
     expect(windowConfirmSpy).not.toHaveBeenCalled();
   });
 });
-

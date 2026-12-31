@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CorreccionInventarioForm } from '../components/CorreccionInventarioForm';
 import { HistorialMovimientosPanel } from '../components/HistorialMovimientosPanel';
+import { RegistrarCorreccionModal } from '../components/RegistrarCorreccionModal';
 import { useExistenciasLive } from '../hooks/useExistenciasLive';
+import type { MovimientoInventarioItem } from '../types/inventario';
 import { isAtributoEstandar } from '../utils/productPresentation';
+
+type CorreccionesTab = 'productos' | 'historial';
 
 function formatTime(date: Date | null): string {
   if (!date) return '—';
@@ -16,9 +19,15 @@ function formatTime(date: Date | null): string {
 }
 
 export function CorreccionesInventarioPage() {
-  const [selectedVarianteId, setSelectedVarianteId] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<CorreccionesTab>('productos');
   const [tableSearch, setTableSearch] = useState('');
+  const [categoriaFilter, setCategoriaFilter] = useState('');
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+
+  // Modal de corrección por conteo físico (sin formulario lateral permanente)
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalInitialVarianteId, setModalInitialVarianteId] = useState<number | null>(null);
+  const [lastResult, setLastResult] = useState<MovimientoInventarioItem | null>(null);
 
   const {
     existencias,
@@ -29,23 +38,93 @@ export function CorreccionesInventarioPage() {
     refreshNow,
   } = useExistenciasLive({ soloActivas: true });
 
+  const categoriasDisponibles = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const item of existencias) {
+      if (!map.has(item.categoriaId)) {
+        map.set(item.categoriaId, item.categoriaNombre);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, nombre]) => ({ id, nombre }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  }, [existencias]);
+
+  const hasActiveFilters = tableSearch.trim().length > 0 || categoriaFilter !== '';
+
   const filteredTable = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
-    if (!q) return existencias;
-    return existencias.filter(
-      (item) =>
+    return existencias.filter((item) => {
+      if (categoriaFilter && String(item.categoriaId) !== categoriaFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         item.sku.toLowerCase().includes(q) ||
         item.productoNombre.toLowerCase().includes(q) ||
         item.atributo.toLowerCase().includes(q) ||
         item.categoriaNombre.toLowerCase().includes(q)
-    );
-  }, [existencias, tableSearch]);
+      );
+    });
+  }, [categoriaFilter, existencias, tableSearch]);
+
+  const openModalGeneral = () => {
+    setModalInitialVarianteId(null);
+    setIsModalOpen(true);
+  };
+
+  const openModalForVariant = (varianteId: number) => {
+    setModalInitialVarianteId(varianteId);
+    setIsModalOpen(true);
+  };
+
+  const handleCorreccionRegistered = async (result: MovimientoInventarioItem) => {
+    setIsModalOpen(false);
+    setModalInitialVarianteId(null);
+    setLastResult(result);
+    await refreshNow();
+    setHistoryRefreshKey((prev) => prev + 1);
+  };
+
+  const handleManualRefresh = () => {
+    void refreshNow();
+    if (activeTab === 'historial') {
+      setHistoryRefreshKey((prev) => prev + 1);
+    }
+  };
 
   return (
-    <div className="panel-page">
-      <div className="page-header-row">
-        <div className="page-header">
-          <h2>Correcciones de inventario</h2>
+    <div className="panel-page mc-page">
+      <div className="page-header-row mc-top-bar">
+        <div className="mc-header-left">
+          <div className="page-header">
+            <h2>Correcciones de inventario</h2>
+          </div>
+
+          <div
+            className="tab-bar pos-view-tabs"
+            role="tablist"
+            aria-label="Vistas de correcciones"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'productos'}
+              className={`tab-btn ${activeTab === 'productos' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('productos')}
+            >
+              Productos
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'historial'}
+              className={`tab-btn ${activeTab === 'historial' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('historial')}
+            >
+              Historial de correcciones
+            </button>
+          </div>
         </div>
 
         <div className="live-status-bar">
@@ -59,7 +138,7 @@ export function CorreccionesInventarioPage() {
           <button
             type="button"
             className="btn btn-outline btn-sm"
-            onClick={() => void refreshNow()}
+            onClick={handleManualRefresh}
             disabled={isRefreshing}
           >
             {isRefreshing ? 'Actualizando...' : 'Actualizar'}
@@ -67,6 +146,9 @@ export function CorreccionesInventarioPage() {
           <Link to="/inventario/existencias" className="btn btn-outline btn-sm">
             Existencias
           </Link>
+          <button type="button" className="btn btn-primary btn-sm" onClick={openModalGeneral}>
+            + Registrar corrección
+          </button>
         </div>
       </div>
 
@@ -76,35 +158,123 @@ export function CorreccionesInventarioPage() {
         </div>
       )}
 
-      <div className="empleados-grid">
-        <CorreccionInventarioForm
-          variantes={existencias}
-          selectedVarianteId={selectedVarianteId}
-          onSelectVariante={setSelectedVarianteId}
-          onCorreccionRegistered={async () => {
-            await refreshNow();
-            setHistoryRefreshKey((prev) => prev + 1);
-          }}
-        />
+      {lastResult && (
+        <div className="alert alert-success mc-closed-banner" role="status">
+          <div className="inv-success-summary">
+            <strong>Corrección registrada (#{lastResult.movimientoId}):</strong>{' '}
+            <span>
+              {lastResult.productoNombre} (<code>{lastResult.sku}</code>)
+            </span>{' '}
+            ·{' '}
+            <span className="mc-num">
+              Stock {lastResult.stockAnterior} → <strong>{lastResult.stockNuevo}</strong> (
+              <strong
+                className={lastResult.cantidadAjuste > 0 ? 'metric-added' : 'metric-deducted'}
+              >
+                {lastResult.cantidadAjuste > 0
+                  ? `+${lastResult.cantidadAjuste}`
+                  : lastResult.cantidadAjuste}
+              </strong>
+              )
+            </span>{' '}
+            · Disponible: <strong className="mc-num">{lastResult.stockDisponible}</strong> ·{' '}
+            <span>{lastResult.usuarioNombre}</span>
+          </div>
+          <div className="mc-closed-banner-actions">
+            {activeTab !== 'historial' && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setActiveTab('historial')}
+              >
+                Ver historial
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => setLastResult(null)}
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
 
-        <section className="panel-card" aria-labelledby="correcciones-variantes-titulo">
-          <div className="panel-header-row">
-            <h2 id="correcciones-variantes-titulo">Variantes activas ({filteredTable.length})</h2>
+      {activeTab === 'productos' ? (
+        <section className="panel-card avc-panel" aria-labelledby="correcciones-variantes-titulo">
+          <div className="avc-panel-head">
+            <h3 id="correcciones-variantes-titulo">Variantes activas ({existencias.length})</h3>
+            {hasActiveFilters && (
+              <div className="avc-summary-pills">
+                <span className="avc-summary-chip">
+                  Mostrando: <strong>{filteredTable.length}</strong>
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="filter-bar">
-            <input
-              type="search"
-              className="filter-input"
-              placeholder="Buscar producto, SKU, presentación o categoría..."
-              value={tableSearch}
-              onChange={(e) => setTableSearch(e.target.value)}
-              aria-label="Buscar variantes para corrección"
-            />
+          <div className="emp-filter-bar">
+            <div className="emp-search-wrap">
+              <svg
+                className="ps-search-icon"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                type="search"
+                className="search-input emp-search-input"
+                placeholder="Buscar producto, SKU, presentación o categoría..."
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+                aria-label="Buscar variantes para corrección"
+              />
+            </div>
+
+            {categoriasDisponibles.length > 0 && (
+              <select
+                className="select-input emp-filter-select"
+                value={categoriaFilter}
+                onChange={(e) => setCategoriaFilter(e.target.value)}
+                aria-label="Filtrar por categoría"
+              >
+                <option value="">Todas las categorías</option>
+                {categoriasDisponibles.map((cat) => (
+                  <option key={cat.id} value={String(cat.id)}>
+                    {cat.nombre}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setTableSearch('');
+                  setCategoriaFilter('');
+                }}
+              >
+                Limpiar
+              </button>
+            )}
           </div>
 
-          {isInitialLoading ? (
+          {isInitialLoading && existencias.length === 0 ? (
             <p className="empty-state">Cargando existencias actuales...</p>
+          ) : existencias.length === 0 ? (
+            <p className="empty-state">No existen variantes activas registradas todavía.</p>
           ) : filteredTable.length === 0 ? (
             <p className="empty-state">
               No se encontraron variantes activas que coincidan con la búsqueda.
@@ -114,7 +284,7 @@ export function CorreccionesInventarioPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Producto / Presentación</th>
+                    <th>Producto / presentación</th>
                     <th>SKU</th>
                     <th>Físico</th>
                     <th>Reservado</th>
@@ -123,61 +293,74 @@ export function CorreccionesInventarioPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTable.map((item) => {
-                    const isSelected = item.varianteId === selectedVarianteId;
-                    return (
-                      <tr key={item.varianteId} className={isSelected ? 'row-selected' : ''}>
-                        <td>
-                          <strong>{item.productoNombre}</strong>
-                          <div className="cell-subtext">
-                            {item.categoriaNombre} ·{' '}
-                            {isAtributoEstandar(item.atributo) ? 'Estándar' : item.atributo}
-                          </div>
-                        </td>
-                        <td>
-                          <code>{item.sku}</code>
-                        </td>
-                        <td>
-                          <span className="stock-readonly">{item.stockFisico}</span>
-                        </td>
-                        <td>
-                          <span className="stock-readonly">{item.stockReservado}</span>
-                        </td>
-                        <td>
-                          <span
-                            className={`stock-readonly ${
-                              item.stockDisponible > 0 ? 'stock-available' : 'stock-empty'
-                            }`}
-                          >
-                            {item.stockDisponible}
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}`}
-                            onClick={() => setSelectedVarianteId(item.varianteId)}
-                          >
-                            {isSelected ? 'Seleccionada' : 'Seleccionar'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {filteredTable.map((item) => (
+                    <tr key={item.varianteId}>
+                      <td>
+                        <strong>{item.productoNombre}</strong>
+                        <div className="cell-subtext">
+                          {item.categoriaNombre} ·{' '}
+                          {isAtributoEstandar(item.atributo) ? 'Estándar' : item.atributo}
+                        </div>
+                      </td>
+                      <td>
+                        <code>{item.sku}</code>
+                      </td>
+                      <td>
+                        <span className="stock-readonly mc-num">{item.stockFisico}</span>
+                      </td>
+                      <td>
+                        <span className="stock-readonly mc-num">{item.stockReservado}</span>
+                      </td>
+                      <td>
+                        <span
+                          className={`stock-readonly mc-num ${
+                            item.stockDisponible > 0 ? 'stock-available' : 'stock-empty'
+                          }`}
+                        >
+                          {item.stockDisponible}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => openModalForVariant(item.varianteId)}
+                        >
+                          Corregir
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           )}
         </section>
-      </div>
+      ) : (
+        <HistorialMovimientosPanel
+          variantes={existencias}
+          defaultTipo="AJUSTE_CORRECCION"
+          refreshTrigger={historyRefreshKey}
+          title="Historial de correcciones"
+          compact
+        />
+      )}
 
-      <HistorialMovimientosPanel
+      <RegistrarCorreccionModal
+        isOpen={isModalOpen}
         variantes={existencias}
-        defaultTipo="AJUSTE_CORRECCION"
-        refreshTrigger={historyRefreshKey}
-        title="Historial de correcciones"
+        initialVarianteId={modalInitialVarianteId}
+        onClose={() => {
+          setIsModalOpen(false);
+          setModalInitialVarianteId(null);
+        }}
+        onCorreccionRegistered={handleCorreccionRegistered}
+        onStockRefreshed={refreshNow}
+        onGoToHistory={() => {
+          setActiveTab('historial');
+          setHistoryRefreshKey((prev) => prev + 1);
+        }}
       />
     </div>
   );
 }
-

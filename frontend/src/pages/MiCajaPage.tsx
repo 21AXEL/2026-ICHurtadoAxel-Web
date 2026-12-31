@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { DetalleSesionCajaCard } from '../components/DetalleSesionCajaCard';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +15,7 @@ import {
 import type {
   DenominacionArqueoPayload,
   DetalleSesionCaja,
+  EstadoSesionCaja,
   SesionCajaItem,
 } from '../types/caja';
 import { formatUsd } from '../utils/productPresentation';
@@ -34,6 +35,10 @@ import {
 } from '../utils/usdDenominations';
 
 const MONTO_USD_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
+
+type MiCajaTab = 'turno' | 'historial';
+type HistorialEstadoFiltro = 'TODAS' | EstadoSesionCaja;
+type ArqueoEstadoFase = 'PENDIENTE' | 'EN_PROCESO' | 'REVISADO';
 
 interface ReviewSnapshot {
   sesionId: number;
@@ -79,6 +84,10 @@ export function MiCajaPage() {
     refreshNow,
   } = useMiCajaLive(20);
 
+  // Navegación principal en dos pestañas
+  const [activeTab, setActiveTab] = useState<MiCajaTab>('turno');
+  const [historialFiltro, setHistorialFiltro] = useState<HistorialEstadoFiltro>('TODAS');
+
   // Estado para abrir nueva caja (cuando no hay turno abierto)
   const [montoInicialInput, setMontoInicialInput] = useState('');
   const [awaitingOpenConfirm, setAwaitingOpenConfirm] = useState(false);
@@ -86,10 +95,16 @@ export function MiCajaPage() {
   const [openError, setOpenError] = useState<string | null>(null);
   const [openedSession, setOpenedSession] = useState<SesionCajaItem | null>(null);
 
-  // Estado para arqueo USD y cierre en 2 pasos (se preserva durante polling en vivo)
+  // Estado para arqueo desplegable y cierre en 2 pasos (se preserva durante polling en vivo)
+  const [isArqueoOpen, setIsArqueoOpen] = useState(false);
   const [denominationInputs, setDenominationInputs] = useState<Record<string, string>>(
     createEmptyDenominationInputs
   );
+  const [hasTouchedDenomination, setHasTouchedDenomination] = useState(false);
+  const [conteoConfirmado, setConteoConfirmado] = useState(false);
+  const [confirmedExpectedSnapshot, setConfirmedExpectedSnapshot] =
+    useState<ReviewSnapshot | null>(null);
+  const [expectedChangedNotice, setExpectedChangedNotice] = useState<string | null>(null);
   const [observacionCierre, setObservacionCierre] = useState('');
   const [closeStep, setCloseStep] = useState<'edit' | 'review'>('edit');
   const [reviewSnapshot, setReviewSnapshot] = useState<ReviewSnapshot | null>(null);
@@ -100,12 +115,15 @@ export function MiCajaPage() {
   const [isCheckingUncertain, setIsCheckingUncertain] = useState(false);
   const [lastClosedDetail, setLastClosedDetail] = useState<DetalleSesionCaja | null>(null);
 
-  // Estado para consultar el detalle de cualquier sesion propia en el historial
+  // Estado para consultar el detalle de cualquier sesión histórica en modal compacto
   const [selectedHistoryId, setSelectedHistoryId] = useState<number | null>(null);
   const [historyDetail, setHistoryDetail] = useState<DetalleSesionCaja | null>(null);
   const [isLoadingHistoryDetail, setIsLoadingHistoryDetail] = useState(false);
   const [historyDetailError, setHistoryDetailError] = useState<string | null>(null);
+
   const historyDetailAbortRef = useRef<AbortController | null>(null);
+  const closeInFlightRef = useRef(false);
+  const arqueoSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -113,10 +131,79 @@ export function MiCajaPage() {
     };
   }, []);
 
+  const closeHistoryDetail = useCallback(() => {
+    historyDetailAbortRef.current?.abort();
+    setSelectedHistoryId(null);
+    setHistoryDetail(null);
+    setHistoryDetailError(null);
+  }, []);
+
+  const cancelCloseReview = useCallback(() => {
+    if (isClosing) return;
+    setCloseStep('edit');
+    setStaleWarning(null);
+    setCloseError(null);
+  }, [isClosing]);
+
+  // Cierre con Escape de modales activos (revisión de cierre o detalle histórico)
+  useEffect(() => {
+    if (closeStep !== 'review' && selectedHistoryId === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (closeStep === 'review') {
+        event.preventDefault();
+        cancelCloseReview();
+        return;
+      }
+      if (selectedHistoryId !== null) {
+        event.preventDefault();
+        closeHistoryDetail();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [closeStep, selectedHistoryId, cancelCloseReview, closeHistoryDetail]);
+
   const sesionAbierta = estadoActual?.tieneCajaAbierta ? estadoActual.sesion : null;
   const resumenFinanciero = resumenActual?.resumenFinanciero ?? null;
   const liveExpectedCents =
     resumenFinanciero !== null ? usdToCents(resumenFinanciero.totalEfectivoEsperado) : null;
+
+  // Si cambia el efectivo esperado o se registran nuevos movimientos tras confirmar el conteo,
+  // invalidar la confirmación del arqueo y exigir una nueva revisión antes del cierre.
+  const isConteoConfirmadoVigente = useMemo(() => {
+    if (!conteoConfirmado || !confirmedExpectedSnapshot || !resumenFinanciero || !sesionAbierta) {
+      return false;
+    }
+    return (
+      sesionAbierta.id === confirmedExpectedSnapshot.sesionId &&
+      usdToCents(resumenFinanciero.totalEfectivoEsperado) ===
+        confirmedExpectedSnapshot.expectedCents &&
+      resumenFinanciero.cantidadMovimientos === confirmedExpectedSnapshot.cantidadMovimientos
+    );
+  }, [conteoConfirmado, confirmedExpectedSnapshot, resumenFinanciero, sesionAbierta]);
+
+  useEffect(() => {
+    if (
+      conteoConfirmado &&
+      confirmedExpectedSnapshot &&
+      resumenFinanciero &&
+      sesionAbierta &&
+      !isConteoConfirmadoVigente
+    ) {
+      setConteoConfirmado(false);
+      setConfirmedExpectedSnapshot(null);
+      setExpectedChangedNotice(
+        `El efectivo esperado se actualizó a ${formatUsd(resumenFinanciero.totalEfectivoEsperado)} por nuevas operaciones. Revisa tu conteo y vuelve a confirmarlo antes de cerrar.`
+      );
+    }
+  }, [
+    conteoConfirmado,
+    confirmedExpectedSnapshot,
+    resumenFinanciero,
+    sesionAbierta,
+    isConteoConfirmadoVigente,
+  ]);
 
   // Detectar cambios en la caja mientras el cajero revisa su arqueo
   const isReviewStale = useMemo(() => {
@@ -130,7 +217,7 @@ export function MiCajaPage() {
     );
   }, [closeStep, reviewSnapshot, resumenFinanciero, sesionAbierta]);
 
-  // Calculo exacto en centavos del conteo fisico USD
+  // Cálculo exacto en centavos del conteo físico USD (solo billetes y monedas)
   const arqueoCalc = useMemo(() => {
     let totalContadoCentavos = 0;
     let hasInvalidQuantity = false;
@@ -180,6 +267,26 @@ export function MiCajaPage() {
     }
     return map;
   }, [arqueoCalc.rows]);
+
+  const arqueoEstado: ArqueoEstadoFase = useMemo(() => {
+    if (isConteoConfirmadoVigente && !arqueoCalc.hasInvalidQuantity) {
+      return 'REVISADO';
+    }
+    if (hasTouchedDenomination || expectedChangedNotice !== null) {
+      return 'EN_PROCESO';
+    }
+    return 'PENDIENTE';
+  }, [
+    isConteoConfirmadoVigente,
+    arqueoCalc.hasInvalidQuantity,
+    hasTouchedDenomination,
+    expectedChangedNotice,
+  ]);
+
+  const sesionesFiltradas = useMemo(() => {
+    if (historialFiltro === 'TODAS') return misSesiones;
+    return misSesiones.filter((s) => s.estado === historialFiltro);
+  }, [misSesiones, historialFiltro]);
 
   // ======================== APERTURA DE CAJA ========================
 
@@ -234,7 +341,12 @@ export function MiCajaPage() {
       setLastClosedDetail(null);
       setMontoInicialInput('');
       setAwaitingOpenConfirm(false);
+      setIsArqueoOpen(false);
       setDenominationInputs(createEmptyDenominationInputs());
+      setHasTouchedDenomination(false);
+      setConteoConfirmado(false);
+      setConfirmedExpectedSnapshot(null);
+      setExpectedChangedNotice(null);
       setObservacionCierre('');
       setCloseStep('edit');
       setReviewSnapshot(null);
@@ -259,19 +371,61 @@ export function MiCajaPage() {
 
   // ======================== ARQUEO Y CIERRE EN 2 PASOS ========================
 
+  const handleOpenArqueoPanel = () => {
+    setIsArqueoOpen(true);
+    window.setTimeout(() => {
+      arqueoSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+  };
+
   const handleDenominationChange = (key: string, value: string) => {
     if (isClosing || uncertainClose) return;
-    // Permitir vacio temporal o digitos enteros (sin decimales ni signo negativo)
     if (value !== '' && !/^\d{0,6}$/.test(value)) {
       return;
     }
     setCloseError(null);
+    setHasTouchedDenomination(true);
+    setConteoConfirmado(false);
+    setConfirmedExpectedSnapshot(null);
+    setExpectedChangedNotice(null);
     setDenominationInputs((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleToggleConteoConfirmado = (checked: boolean) => {
+    if (isClosing || uncertainClose || !sesionAbierta || !resumenFinanciero) return;
+    setCloseError(null);
+    setExpectedChangedNotice(null);
+
+    if (!checked) {
+      setConteoConfirmado(false);
+      setConfirmedExpectedSnapshot(null);
+      return;
+    }
+
+    if (arqueoCalc.hasInvalidQuantity) {
+      setCloseError(
+        `Cantidad inválida en ${arqueoCalc.invalidLabel ?? 'una denominación'}. Usa únicamente números enteros no negativos (0 a 100000).`
+      );
+      setConteoConfirmado(false);
+      setConfirmedExpectedSnapshot(null);
+      return;
+    }
+
+    setConteoConfirmado(true);
+    setConfirmedExpectedSnapshot({
+      sesionId: sesionAbierta.id,
+      expectedCents: usdToCents(resumenFinanciero.totalEfectivoEsperado),
+      cantidadMovimientos: resumenFinanciero.cantidadMovimientos,
+    });
   };
 
   const handleResetCounts = () => {
     if (isClosing || uncertainClose) return;
     setCloseError(null);
+    setExpectedChangedNotice(null);
+    setHasTouchedDenomination(false);
+    setConteoConfirmado(false);
+    setConfirmedExpectedSnapshot(null);
     setDenominationInputs(createEmptyDenominationInputs());
   };
 
@@ -286,7 +440,6 @@ export function MiCajaPage() {
     if (nonZero.length > 0) {
       return nonZero;
     }
-    // Si el conteo fisico total es $0.00, enviar una denominacion USD valida con cantidad 0
     return [
       {
         tipoMoneda: 'BILLETE',
@@ -309,6 +462,12 @@ export function MiCajaPage() {
       );
       return;
     }
+    if (arqueoEstado !== 'REVISADO') {
+      setCloseError(
+        'Completa y confirma el conteo físico de todas las denominaciones antes de revisar el cierre.'
+      );
+      return;
+    }
     if (observacionCierre.trim().length > 1000) {
       setCloseError('La observación de cierre no puede superar 1000 caracteres.');
       return;
@@ -324,11 +483,15 @@ export function MiCajaPage() {
 
   const handleAcceptUpdatedSummaryInReview = () => {
     if (!sesionAbierta || !resumenFinanciero) return;
-    setReviewSnapshot({
+    const updatedSnap: ReviewSnapshot = {
       sesionId: sesionAbierta.id,
       expectedCents: usdToCents(resumenFinanciero.totalEfectivoEsperado),
       cantidadMovimientos: resumenFinanciero.cantidadMovimientos,
-    });
+    };
+    setReviewSnapshot(updatedSnap);
+    setConteoConfirmado(true);
+    setConfirmedExpectedSnapshot(updatedSnap);
+    setExpectedChangedNotice(null);
     setStaleWarning(null);
     setCloseError(null);
   };
@@ -349,11 +512,16 @@ export function MiCajaPage() {
         const closedDetail = await obtenerDetalleMiSesionCaja(targetSessionId);
         setLastClosedDetail(closedDetail);
         setUncertainClose(false);
+        setIsArqueoOpen(false);
         setCloseStep('edit');
         setReviewSnapshot(null);
         setCloseError(null);
         setStaleWarning(null);
         setDenominationInputs(createEmptyDenominationInputs());
+        setHasTouchedDenomination(false);
+        setConteoConfirmado(false);
+        setConfirmedExpectedSnapshot(null);
+        setExpectedChangedNotice(null);
         setObservacionCierre('');
         await refreshNow();
         return;
@@ -386,7 +554,15 @@ export function MiCajaPage() {
   };
 
   const handleConfirmClose = async () => {
-    if (isClosing || uncertainClose || !sesionAbierta || !reviewSnapshot) return;
+    if (
+      closeInFlightRef.current ||
+      isClosing ||
+      uncertainClose ||
+      !sesionAbierta ||
+      !reviewSnapshot
+    ) {
+      return;
+    }
     if (isReviewStale) {
       setStaleWarning(
         'El saldo esperado de la caja cambió mientras revisabas el arqueo. Actualiza la revisión o vuelve a editar antes de confirmar.'
@@ -394,6 +570,7 @@ export function MiCajaPage() {
       return;
     }
 
+    closeInFlightRef.current = true;
     setCloseError(null);
     setStaleWarning(null);
     setIsClosing(true);
@@ -401,7 +578,6 @@ export function MiCajaPage() {
     const targetSessionId = sesionAbierta.id;
 
     try {
-      // 1. Revalidar el resumen financiero en el servidor justo antes de enviar el cierre definitivo
       const freshResumen = await obtenerResumenCajaActual();
       const freshExpectedCents = usdToCents(freshResumen.resumenFinanciero.totalEfectivoEsperado);
       const freshMovs = freshResumen.resumenFinanciero.cantidadMovimientos;
@@ -418,7 +594,6 @@ export function MiCajaPage() {
         return;
       }
 
-      // 2. Enviar cierre definitivo con denominaciones USD validadas
       const closed = await cerrarCaja({
         denominaciones: buildDenominacionesPayload(),
         observacionCierre: observacionCierre.trim() || null,
@@ -426,7 +601,12 @@ export function MiCajaPage() {
 
       setLastClosedDetail(closed);
       setOpenedSession(null);
+      setIsArqueoOpen(false);
       setDenominationInputs(createEmptyDenominationInputs());
+      setHasTouchedDenomination(false);
+      setConteoConfirmado(false);
+      setConfirmedExpectedSnapshot(null);
+      setExpectedChangedNotice(null);
       setObservacionCierre('');
       setCloseStep('edit');
       setReviewSnapshot(null);
@@ -441,7 +621,6 @@ export function MiCajaPage() {
         return;
       }
 
-      // Error ambiguo de red o 5xx: NO reintentar automaticamente; consultar estado real primero
       if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) {
         setUncertainClose(true);
         setCloseError(formatCajaError(err));
@@ -459,6 +638,7 @@ export function MiCajaPage() {
 
       setCloseError(formatCajaError(err));
     } finally {
+      closeInFlightRef.current = false;
       setIsClosing(false);
     }
   };
@@ -471,6 +651,7 @@ export function MiCajaPage() {
     historyDetailAbortRef.current = controller;
 
     setSelectedHistoryId(id);
+    setHistoryDetail(null);
     setIsLoadingHistoryDetail(true);
     setHistoryDetailError(null);
 
@@ -490,30 +671,53 @@ export function MiCajaPage() {
     }
   };
 
-  const closeHistoryDetail = () => {
-    historyDetailAbortRef.current?.abort();
-    setSelectedHistoryId(null);
-    setHistoryDetail(null);
-    setHistoryDetailError(null);
-  };
-
   const parsedPreviewMonto = MONTO_USD_PATTERN.test(montoInicialInput.trim().replace(',', '.'))
     ? Number(montoInicialInput.trim().replace(',', '.'))
     : null;
 
   const countedNonZeroRows = arqueoCalc.rows.filter((r) => (r.cantidad ?? 0) > 0);
+  const transferCount =
+    (resumenFinanciero?.cantidadVentasTransferencia ?? 0) +
+    (resumenFinanciero?.cantidadAbonosTransferencia ?? 0);
+  const cardCount =
+    (resumenFinanciero?.cantidadVentasTarjeta ?? 0) +
+    (resumenFinanciero?.cantidadAbonosTarjeta ?? 0);
 
   return (
-    <div className="panel-page">
-      <div className="page-header-row">
-        <div className="page-header">
-          <h2>Mi caja</h2>
+    <div className="panel-page mc-page">
+      {/* Encabezado compacto + 2 pestañas principales */}
+      <div className="page-header-row mc-top-bar">
+        <div className="mc-header-left">
+          <div className="page-header">
+            <h2>Mi caja</h2>
+          </div>
+
+          <div className="tab-bar" role="tablist" aria-label="Secciones de Mi caja">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'turno'}
+              className={`tab-btn ${activeTab === 'turno' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('turno')}
+            >
+              Turno y arqueo
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'historial'}
+              className={`tab-btn ${activeTab === 'historial' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('historial')}
+            >
+              Historial de cajas ({misSesiones.length})
+            </button>
+          </div>
         </div>
 
         <div className="live-status-bar">
           <span
             className="live-indicator"
-            title="Se actualiza automáticamente cada 5 segundos cuando la pestaña está visible y al volver a ella"
+            title="Actualización automática cada 5 segundos cuando la pestaña está visible"
           >
             <span className={`live-dot ${isRefreshing ? 'is-syncing' : ''}`} aria-hidden="true" />
             <span>En vivo · {formatTime(lastUpdatedAt)}</span>
@@ -540,688 +744,913 @@ export function MiCajaPage() {
         </div>
       )}
 
-      {openedSession && (
-        <div className="alert alert-success" role="status">
-          <strong>Turno de caja #{openedSession.id} abierto correctamente</strong> con fondo inicial{' '}
-          <strong>{formatUsd(openedSession.montoInicial)}</strong>.
-        </div>
-      )}
-
-      {lastClosedDetail && (
-        <DetalleSesionCajaCard
-          detail={lastClosedDetail}
-          title={`Cierre de caja confirmado — Sesión #${lastClosedDetail.sesion.id}`}
-          isCloseConfirmation
-          onClose={() => setLastClosedDetail(null)}
-          closeLabel="Ocultar resumen de cierre"
-        />
-      )}
-
-      {isInitialLoading ? (
-        <section className="panel-card">
-          <p className="empty-state">Consultando el estado real y resumen financiero de tu caja...</p>
-        </section>
-      ) : sesionAbierta ? (
+      {activeTab === 'turno' ? (
         <>
-          {/* 1. RESUMEN FINANCIERO REAL DE LA CAJA ABIERTA */}
-          <section className="panel-card" aria-labelledby="caja-abierta-titulo">
-            <div className="panel-header-row">
-              <div>
-                <div className="modal-meta-row" style={{ marginBottom: '0.35rem' }}>
-                  <span className="pill pill-success">ABIERTA</span>
-                  <span className="pill pill-muted">Sesión #{sesionAbierta.id}</span>
-                </div>
-                <h2 id="caja-abierta-titulo">Resumen financiero de tu caja actual</h2>
-                <p className="panel-description">
-                  Responsable: <strong>{sesionAbierta.usuarioNombre}</strong> (@
-                  {sesionAbierta.usuarioUsername}) · Apertura:{' '}
-                  <strong>{formatDateTime(sesionAbierta.fechaApertura)}</strong>.
-                </p>
-              </div>
-              <Link to="/cajero/historial" className="btn btn-outline btn-sm">
-                Ver ventas del turno
-              </Link>
-            </div>
-
-            {resumenFinanciero ? (
-              <dl className="caja-detail-grid">
-                <div className="caja-detail-item">
-                  <dt>Fondo inicial (USD)</dt>
-                  <dd>{formatUsd(resumenFinanciero.montoInicial)}</dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Ventas en efectivo</dt>
-                  <dd>
-                    {formatUsd(resumenFinanciero.totalVentasEfectivo)}{' '}
-                    <span className="cell-subtext-inline">
-                      ({resumenFinanciero.cantidadVentasEfectivo}{' '}
-                      {resumenFinanciero.cantidadVentasEfectivo === 1 ? 'venta' : 'ventas'})
-                    </span>
-                  </dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Transferencias (fuera de gaveta)</dt>
-                  <dd>
-                    {formatUsd(resumenFinanciero.totalTransferencias)}{' '}
-                    <span className="cell-subtext-inline">
-                      ({resumenFinanciero.cantidadVentasTransferencia}{' '}
-                      {resumenFinanciero.cantidadVentasTransferencia === 1 ? 'venta' : 'ventas'})
-                    </span>
-                  </dd>
-                </div>
-                <div className="caja-detail-item">
-                  <dt>Tarjetas (fuera de gaveta)</dt>
-                  <dd>
-                    {formatUsd(resumenFinanciero.totalTarjetas)}{' '}
-                    <span className="cell-subtext-inline">
-                      ({resumenFinanciero.cantidadVentasTarjeta}{' '}
-                      {resumenFinanciero.cantidadVentasTarjeta === 1 ? 'venta' : 'ventas'})
-                    </span>
-                  </dd>
-                </div>
-                {(resumenFinanciero.totalAbonosEfectivo > 0 ||
-                  resumenFinanciero.cantidadAbonosEfectivo > 0) && (
-                  <div className="caja-detail-item">
-                    <dt>Abonos Plan Separe (efectivo)</dt>
-                    <dd>
-                      {formatUsd(resumenFinanciero.totalAbonosEfectivo)}{' '}
-                      <span className="cell-subtext-inline">
-                        ({resumenFinanciero.cantidadAbonosEfectivo})
-                      </span>
-                    </dd>
-                  </div>
-                )}
-                {(resumenFinanciero.totalAbonosTransferencia > 0 ||
-                  resumenFinanciero.cantidadAbonosTransferencia > 0) && (
-                  <div className="caja-detail-item">
-                    <dt>Abonos Plan Separe (transf.)</dt>
-                    <dd>
-                      {formatUsd(resumenFinanciero.totalAbonosTransferencia)}{' '}
-                      <span className="cell-subtext-inline">
-                        ({resumenFinanciero.cantidadAbonosTransferencia})
-                      </span>
-                    </dd>
-                  </div>
-                )}
-                {(resumenFinanciero.totalAbonosTarjeta > 0 ||
-                  resumenFinanciero.cantidadAbonosTarjeta > 0) && (
-                  <div className="caja-detail-item">
-                    <dt>Abonos Plan Separe (tarjeta)</dt>
-                    <dd>
-                      {formatUsd(resumenFinanciero.totalAbonosTarjeta)}{' '}
-                      <span className="cell-subtext-inline">
-                        ({resumenFinanciero.cantidadAbonosTarjeta})
-                      </span>
-                    </dd>
-                  </div>
-                )}
-                {(resumenFinanciero.totalEgresosEfectivo > 0 ||
-                  resumenFinanciero.cantidadEgresosEfectivo > 0) && (
-                  <div className="caja-detail-item">
-                    <dt>Egresos manuales (efectivo)</dt>
-                    <dd className="metric-deducted">
-                      −{formatUsd(resumenFinanciero.totalEgresosEfectivo)}{' '}
-                      <span className="cell-subtext-inline">
-                        ({resumenFinanciero.cantidadEgresosEfectivo})
-                      </span>
-                    </dd>
-                  </div>
-                )}
-                <div className="caja-detail-item">
-                  <dt>Efectivo físico esperado en caja</dt>
-                  <dd className="caja-amount-highlight">
-                    {formatUsd(resumenFinanciero.totalEfectivoEsperado)}
-                  </dd>
-                </div>
-              </dl>
-            ) : (
-              <p className="empty-state">Cargando resumen financiero...</p>
-            )}
-          </section>
-
-          {/* 2. CONTAR DINERO DE CAJA Y CIERRE EN DOS PASOS */}
-          <section className="panel-card" aria-labelledby="arqueo-caja-titulo">
-            <div className="panel-header-row">
-              <div>
-                <h2 id="arqueo-caja-titulo">Arqueo y cierre de caja</h2>
-                <p className="panel-description">
-                  Cuenta solo el efectivo físico en gaveta. Transferencias y tarjetas no ingresan al
-                  arqueo.
-                </p>
-              </div>
-              {closeStep === 'edit' && (
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={handleResetCounts}
-                  disabled={isClosing || uncertainClose}
-                >
-                  Limpiar conteo
-                </button>
-              )}
-            </div>
-
-            {uncertainClose && (
-              <div className="alert alert-warning" role="alert">
-                <strong>Resultado incierto del cierre:</strong> No se recibió confirmación del
-                servidor y no se realizó ningún reintento automático. Comprueba el estado real de tu
-                caja antes de continuar.
-                <div className="partial-actions">
-                  <button
-                    type="button"
-                    className="inline-link-btn"
-                    disabled={isCheckingUncertain}
-                    onClick={() => void verifyRealStateAfterUncertainClose(sesionAbierta.id)}
-                  >
-                    {isCheckingUncertain
-                      ? 'Comprobando estado real...'
-                      : 'Comprobar estado real de la caja'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {(staleWarning || isReviewStale) && (
-              <div className="alert alert-warning" role="alert">
-                <strong>El resumen de la caja cambió durante la revisión:</strong>{' '}
-                {staleWarning ??
-                  `El efectivo esperado actualizado ahora es ${
-                    resumenFinanciero
-                      ? formatUsd(resumenFinanciero.totalEfectivoEsperado)
-                      : '—'
-                  }. Revisa los nuevos valores antes de confirmar el cierre.`}
-                <div className="partial-actions">
-                  <button
-                    type="button"
-                    className="inline-link-btn"
-                    onClick={handleAcceptUpdatedSummaryInReview}
-                    disabled={isClosing}
-                  >
-                    Actualizar revisión con el nuevo saldo
-                  </button>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    className="inline-link-btn"
-                    onClick={() => {
-                      setCloseStep('edit');
-                      setStaleWarning(null);
-                    }}
-                    disabled={isClosing}
-                  >
-                    Volver a editar conteo
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {closeError && (
-              <div className="alert alert-error" role="alert">
-                {closeError}
-              </div>
-            )}
-
-            {/* Barra de totales en vivo (exacta en centavos) */}
-            {resumenFinanciero && (
-              <div className="venta-totals-summary" aria-live="polite">
-                <div className="venta-total-box">
-                  <small>Efectivo esperado</small>
-                  <strong>{formatUsd(resumenFinanciero.totalEfectivoEsperado)}</strong>
-                </div>
-                <div className="venta-total-box">
-                  <small>Total contado físico</small>
-                  <strong>{formatCentsUsd(arqueoCalc.totalContadoCentavos)}</strong>
-                </div>
-                <div className="venta-total-box">
-                  <small>Diferencia estimada</small>
-                  <strong
-                    className={
-                      arqueoCalc.estadoCuadre === 'FALTANTE'
-                        ? 'metric-deducted'
-                        : arqueoCalc.estadoCuadre === 'CUADRADA'
-                          ? 'caja-amount-highlight'
-                          : ''
-                    }
-                  >
-                    {arqueoCalc.diferenciaCentavos !== null
-                      ? formatSignedUsd(arqueoCalc.diferenciaCentavos / 100)
-                      : '—'}
-                  </strong>
-                </div>
-                <div className="venta-total-box">
-                  <small>Resultado preliminar</small>
-                  <div>
-                    <span className={getCuadrePillClass(arqueoCalc.estadoCuadre)}>
-                      {getCuadreLabel(arqueoCalc.estadoCuadre)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {closeStep === 'edit' ? (
-              <form onSubmit={handleProceedToReview} className="login-form" noValidate>
-                <div className="arqueo-columns">
-                  {/* Billetes USD */}
-                  <div className="arqueo-group-card">
-                    <h3 className="subpanel-title">Billetes USD</h3>
-                    <div className="arqueo-list">
-                      {USD_BILLETES.map((def) => {
-                        const row = rowByKey.get(def.key);
-                        const isInvalid = row?.cantidad === null;
-                        return (
-                          <div
-                            key={def.key}
-                            className={`arqueo-row ${isInvalid ? 'arqueo-row-invalid' : ''}`}
-                          >
-                            <label htmlFor={`denom-${def.key}`} className="arqueo-label">
-                              <strong>{formatUsd(def.valorDenominacion)}</strong>
-                              <span className="cell-subtext-inline">Billete</span>
-                            </label>
-                            <input
-                              id={`denom-${def.key}`}
-                              type="text"
-                              inputMode="numeric"
-                              className="arqueo-qty-input"
-                              value={denominationInputs[def.key] ?? '0'}
-                              onChange={(e) => handleDenominationChange(def.key, e.target.value)}
-                              onFocus={(e) => e.currentTarget.select()}
-                              disabled={isClosing || uncertainClose}
-                              aria-label={`Cantidad de ${def.label}`}
-                            />
-                            <span className="arqueo-subtotal">
-                              {isInvalid
-                                ? 'Inválido'
-                                : formatCentsUsd(row?.subtotalCentavos ?? 0)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Monedas USD */}
-                  <div className="arqueo-group-card">
-                    <h3 className="subpanel-title">Monedas USD</h3>
-                    <div className="arqueo-list">
-                      {USD_MONEDAS.map((def) => {
-                        const row = rowByKey.get(def.key);
-                        const isInvalid = row?.cantidad === null;
-                        return (
-                          <div
-                            key={def.key}
-                            className={`arqueo-row ${isInvalid ? 'arqueo-row-invalid' : ''}`}
-                          >
-                            <label htmlFor={`denom-${def.key}`} className="arqueo-label">
-                              <strong>{formatUsd(def.valorDenominacion)}</strong>
-                              <span className="cell-subtext-inline">Moneda</span>
-                            </label>
-                            <input
-                              id={`denom-${def.key}`}
-                              type="text"
-                              inputMode="numeric"
-                              className="arqueo-qty-input"
-                              value={denominationInputs[def.key] ?? '0'}
-                              onChange={(e) => handleDenominationChange(def.key, e.target.value)}
-                              onFocus={(e) => e.currentTarget.select()}
-                              disabled={isClosing || uncertainClose}
-                              aria-label={`Cantidad de ${def.label}`}
-                            />
-                            <span className="arqueo-subtotal">
-                              {isInvalid
-                                ? 'Inválido'
-                                : formatCentsUsd(row?.subtotalCentavos ?? 0)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="field-group">
-                  <label htmlFor="caja-obs-cierre">Observación de cierre (opcional)</label>
-                  <textarea
-                    id="caja-obs-cierre"
-                    className="textarea-input"
-                    rows={3}
-                    maxLength={1000}
-                    placeholder="Ej. Novedades del turno, justificación de faltante/sobrante o nota de entrega..."
-                    value={observacionCierre}
-                    onChange={(e) => setObservacionCierre(e.target.value)}
-                    disabled={isClosing || uncertainClose}
-                  />
-                  <span className="field-hint">
-                    Recomendado si existe faltante o sobrante.
-                  </span>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-full"
-                  disabled={
-                    isClosing ||
-                    uncertainClose ||
-                    !resumenFinanciero ||
-                    arqueoCalc.hasInvalidQuantity
-                  }
-                >
-                  Revisar cierre
-                </button>
-              </form>
-            ) : (
-              /* PASO B: REVISION Y CONFIRMACION DEFINITIVA */
-              <div
-                className="confirm-action-box arqueo-review-box"
-                role="region"
-                aria-label="Revisión final antes de cerrar la caja"
-              >
-                <div className="panel-header-row">
-                  <div>
-                    <strong>Paso 2 de 2 · Revisar arqueo y confirmar cierre definitivo</strong>
-                    <p style={{ marginTop: '0.25rem' }}>
-                      Advertencia: el cierre de la sesión <strong>#{sesionAbierta.id}</strong> es
-                      una operación <strong>definitiva</strong>. Al confirmarlo, tu caja quedará{' '}
-                      <strong>CERRADA</strong> y no podrás registrar nuevas ventas hasta abrir un
-                      nuevo turno.
-                    </p>
-                  </div>
-                </div>
-
-                {countedNonZeroRows.length === 0 ? (
-                  <p className="buyer-empty-hint">
-                    No se registraron billetes ni monedas mayores a 0 (total contado:{' '}
-                    <strong>$0.00</strong>).
-                  </p>
-                ) : (
-                  <div className="table-responsive">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Tipo</th>
-                          <th>Denominación</th>
-                          <th>Cantidad</th>
-                          <th>Subtotal</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {countedNonZeroRows.map((row) => (
-                          <tr key={row.def.key}>
-                            <td>
-                              <span
-                                className={`pill ${
-                                  row.def.tipoMoneda === 'BILLETE' ? 'pill-info' : 'pill-simple'
-                                }`}
-                              >
-                                {row.def.tipoMoneda}
-                              </span>
-                            </td>
-                            <td>
-                              <strong>{formatUsd(row.def.valorDenominacion)}</strong>
-                            </td>
-                            <td>{row.cantidad}</td>
-                            <td>
-                              <strong>{formatCentsUsd(row.subtotalCentavos)}</strong>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {observacionCierre.trim() && (
-                  <div className="caja-obs-box">
-                    <strong>Observación registrada:</strong> {observacionCierre.trim()}
-                  </div>
-                )}
-
-                <div className="action-row">
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => void handleConfirmClose()}
-                    disabled={isClosing || uncertainClose || isReviewStale}
-                  >
-                    {isClosing ? (
-                      <>
-                        <span className="spinner" aria-hidden="true" />
-                        <span>Cerrando caja...</span>
-                      </>
-                    ) : (
-                      'Cerrar caja'
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={() => {
-                      setCloseStep('edit');
-                      setStaleWarning(null);
-                      setCloseError(null);
-                    }}
-                    disabled={isClosing}
-                  >
-                    Volver a editar
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-        </>
-      ) : (
-        /* SIN CAJA ABIERTA: FORMULARIO PARA ABRIR UN NUEVO TURNO */
-        <section className="panel-card caja-open-card" aria-labelledby="abrir-caja-titulo">
-          <span className="pill pill-muted">Sin caja abierta</span>
-          <h2 id="abrir-caja-titulo">Abrir caja</h2>
-          <p className="panel-description">
-            Registra el fondo inicial en USD para abrir tu turno. Mientras la caja esté cerrada no
-            podrás registrar ventas ni abonos.
-          </p>
-
-          {openError && (
-            <div className="alert alert-error" role="alert">
-              {openError}
+          {openedSession && (
+            <div className="alert alert-success" role="status">
+              <strong>Caja #{openedSession.id} abierta</strong> con fondo inicial{' '}
+              <strong>{formatUsd(openedSession.montoInicial)}</strong>.
             </div>
           )}
 
-          <form onSubmit={handleRequestOpenConfirm} className="login-form" noValidate>
-            <div className="field-group">
-              <label htmlFor="caja-monto-inicial">Fondo inicial (USD)</label>
-              <input
-                id="caja-monto-inicial"
-                type="text"
-                inputMode="decimal"
-                placeholder="Ej. 50.00"
-                value={montoInicialInput}
-                onChange={(e) => {
-                  setMontoInicialInput(e.target.value);
-                  setAwaitingOpenConfirm(false);
-                }}
-                disabled={isOpening}
-                required
-              />
-              <span className="field-hint">
-                Monto en USD con máximo dos decimales (ej. 50.00).
-              </span>
-            </div>
-
-            {awaitingOpenConfirm && parsedPreviewMonto !== null ? (
-              <div
-                className="confirm-action-box"
-                role="region"
-                aria-label="Confirmar apertura de caja"
-              >
-                <strong>Confirmar apertura de caja</strong>
-                <p>
-                  Se abrirá un turno de caja a nombre de <strong>{user?.nombreCompleto}</strong> con
-                  un fondo inicial de <strong>{formatUsd(parsedPreviewMonto)}</strong>.
-                </p>
-                <div className="action-row">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void handleConfirmOpen()}
-                    disabled={isOpening}
-                  >
-                    {isOpening ? (
-                      <>
-                        <span className="spinner" aria-hidden="true" />
-                        <span>Abriendo caja...</span>
-                      </>
-                    ) : (
-                      'Confirmar apertura'
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={() => setAwaitingOpenConfirm(false)}
-                    disabled={isOpening}
-                  >
-                    Editar
-                  </button>
-                </div>
+          {lastClosedDetail && (
+            <div className="alert alert-success mc-closed-banner" role="status">
+              <div>
+                <strong>Cierre confirmado · Sesión #{lastClosedDetail.sesion.id}</strong> ·
+                Esperado {formatUsd(lastClosedDetail.resumenFinanciero.totalEfectivoEsperado)} ·
+                Contado{' '}
+                {lastClosedDetail.sesion.totalContadoEfectivo !== null
+                  ? formatUsd(lastClosedDetail.sesion.totalContadoEfectivo)
+                  : '—'}{' '}
+                · Diferencia{' '}
+                {lastClosedDetail.sesion.diferenciaEfectivo !== null
+                  ? formatSignedUsd(lastClosedDetail.sesion.diferenciaEfectivo)
+                  : '—'}
               </div>
-            ) : (
-              <button
-                type="submit"
-                className="btn btn-primary btn-full"
-                disabled={isOpening}
+              <div className="mc-closed-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => {
+                    setSelectedHistoryId(lastClosedDetail.sesion.id);
+                    setHistoryDetail(lastClosedDetail);
+                    setHistoryDetailError(null);
+                    setIsLoadingHistoryDetail(false);
+                  }}
+                >
+                  Ver detalle
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setLastClosedDetail(null)}
+                >
+                  Ocultar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isInitialLoading ? (
+            <section className="panel-card">
+              <p className="empty-state">Consultando estado y resumen de tu caja...</p>
+            </section>
+          ) : sesionAbierta ? (
+            <div className="mc-turno-stack">
+              {/* 1. RESUMEN FINANCIERO COMPACTO DEL TURNO ACTUAL */}
+              <section className="panel-card mc-summary-card" aria-labelledby="caja-abierta-titulo">
+                <div className="mc-shift-header">
+                  <div className="mc-shift-identity">
+                    <span className="pill pill-success">ABIERTA</span>
+                    <h3 id="caja-abierta-titulo" className="mc-shift-title">
+                      Sesión #{sesionAbierta.id}
+                    </h3>
+                    <span className="mc-shift-meta">
+                      {sesionAbierta.usuarioNombre} (@{sesionAbierta.usuarioUsername}) · Apertura:{' '}
+                      <strong>{formatDateTime(sesionAbierta.fechaApertura)}</strong>
+                    </span>
+                  </div>
+
+                  <div className="mc-shift-actions">
+                    <Link to="/cajero/historial" className="btn btn-outline btn-sm">
+                      Ventas del turno
+                    </Link>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() =>
+                        isArqueoOpen ? setIsArqueoOpen(false) : handleOpenArqueoPanel()
+                      }
+                    >
+                      {isArqueoOpen ? 'Ocultar arqueo' : 'Cerrar caja'}
+                    </button>
+                  </div>
+                </div>
+
+                {resumenFinanciero ? (
+                  <div className="mc-finance-layout">
+                    {/* Bloque A: Efectivo físico en gaveta */}
+                    <div className="mc-finance-group mc-finance-cash">
+                      <div className="mc-group-header">
+                        <span className="mc-group-label">Efectivo en gaveta</span>
+                        <span className="pill pill-success">Cuenta física</span>
+                      </div>
+
+                      <div className="mc-cash-grid">
+                        <div className="mc-kpi-card mc-kpi-hero">
+                          <span className="mc-kpi-label">Efectivo físico esperado</span>
+                          <strong className="mc-kpi-value mc-num">
+                            {formatUsd(resumenFinanciero.totalEfectivoEsperado)}
+                          </strong>
+                        </div>
+
+                        <div className="mc-kpi-card">
+                          <span className="mc-kpi-label">Fondo inicial</span>
+                          <strong className="mc-kpi-value mc-num">
+                            {formatUsd(resumenFinanciero.montoInicial)}
+                          </strong>
+                        </div>
+
+                        <div className="mc-kpi-card">
+                          <span className="mc-kpi-label">Ventas en efectivo</span>
+                          <strong className="mc-kpi-value mc-num">
+                            {formatUsd(resumenFinanciero.totalVentasEfectivo)}
+                          </strong>
+                          <span className="mc-kpi-sub">
+                            {resumenFinanciero.cantidadVentasEfectivo}{' '}
+                            {resumenFinanciero.cantidadVentasEfectivo === 1 ? 'venta' : 'ventas'}
+                          </span>
+                        </div>
+
+                        <div className="mc-kpi-card">
+                          <span className="mc-kpi-label">Abonos Plan Separe (efectivo)</span>
+                          <strong className="mc-kpi-value mc-num">
+                            {formatUsd(resumenFinanciero.totalAbonosEfectivo)}
+                          </strong>
+                          <span className="mc-kpi-sub">
+                            {resumenFinanciero.cantidadAbonosEfectivo}{' '}
+                            {resumenFinanciero.cantidadAbonosEfectivo === 1 ? 'abono' : 'abonos'}
+                          </span>
+                        </div>
+
+                        {(resumenFinanciero.totalEgresosEfectivo > 0 ||
+                          resumenFinanciero.cantidadEgresosEfectivo > 0) && (
+                          <div className="mc-kpi-card">
+                            <span className="mc-kpi-label">Egresos en efectivo</span>
+                            <strong className="mc-kpi-value mc-num metric-deducted">
+                              −{formatUsd(resumenFinanciero.totalEgresosEfectivo)}
+                            </strong>
+                            <span className="mc-kpi-sub">
+                              {resumenFinanciero.cantidadEgresosEfectivo}{' '}
+                              {resumenFinanciero.cantidadEgresosEfectivo === 1
+                                ? 'egreso'
+                                : 'egresos'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Bloque B: Medios electrónicos fuera de gaveta */}
+                    <div className="mc-finance-group mc-finance-electronic">
+                      <div className="mc-group-header">
+                        <span className="mc-group-label">Pagos electrónicos</span>
+                        <span className="pill pill-muted">Fuera de gaveta</span>
+                      </div>
+
+                      <div className="mc-electronic-grid">
+                        <div className="mc-kpi-card">
+                          <span className="mc-kpi-label">Transferencias</span>
+                          <strong className="mc-kpi-value mc-num">
+                            {formatUsd(resumenFinanciero.totalTransferencias)}
+                          </strong>
+                          <span className="mc-kpi-sub">
+                            {transferCount} {transferCount === 1 ? 'cobro' : 'cobros'}
+                            {resumenFinanciero.cantidadAbonosTransferencia > 0
+                              ? ` · incl. ${resumenFinanciero.cantidadAbonosTransferencia} abono(s)`
+                              : ''}
+                          </span>
+                        </div>
+
+                        <div className="mc-kpi-card">
+                          <span className="mc-kpi-label">Tarjetas</span>
+                          <strong className="mc-kpi-value mc-num">
+                            {formatUsd(resumenFinanciero.totalTarjetas)}
+                          </strong>
+                          <span className="mc-kpi-sub">
+                            {cardCount} {cardCount === 1 ? 'cobro' : 'cobros'}
+                            {resumenFinanciero.cantidadAbonosTarjeta > 0
+                              ? ` · incl. ${resumenFinanciero.cantidadAbonosTarjeta} abono(s)`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="empty-state">Cargando resumen financiero...</p>
+                )}
+              </section>
+
+              {/* 2. ARQUEO COMPACTO DESPLEGABLE Y ACCESO DIRECTO A CIERRE */}
+              <section
+                ref={arqueoSectionRef}
+                className="panel-card mc-arqueo-card"
+                aria-labelledby="arqueo-caja-titulo"
               >
-                Abrir caja
-              </button>
-            )}
-          </form>
+                <div className="mc-arqueo-header">
+                  <div className="mc-arqueo-title-group">
+                    <h3 id="arqueo-caja-titulo">Arqueo físico USD</h3>
+                    {resumenFinanciero && (
+                      <div className="mc-arqueo-inline-metrics" aria-live="polite">
+                        <span>
+                          Esperado:{' '}
+                          <strong className="mc-num">
+                            {formatUsd(resumenFinanciero.totalEfectivoEsperado)}
+                          </strong>
+                        </span>
+
+                        {arqueoEstado === 'PENDIENTE' ? (
+                          <span className="pill pill-muted">Pendiente de conteo</span>
+                        ) : arqueoEstado === 'EN_PROCESO' ? (
+                          <>
+                            <span>
+                              Contado provisional:{' '}
+                              <strong className="mc-num">
+                                {formatCentsUsd(arqueoCalc.totalContadoCentavos)}
+                              </strong>
+                            </span>
+                            <span>
+                              Dif. provisional:{' '}
+                              <strong className="mc-num">
+                                {arqueoCalc.diferenciaCentavos !== null
+                                  ? formatSignedUsd(arqueoCalc.diferenciaCentavos / 100)
+                                  : '—'}
+                              </strong>
+                            </span>
+                            <span className="pill pill-info">En proceso</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>
+                              Contado:{' '}
+                              <strong className="mc-num">
+                                {formatCentsUsd(arqueoCalc.totalContadoCentavos)}
+                              </strong>
+                            </span>
+                            <span>
+                              Diferencia:{' '}
+                              <strong
+                                className={`mc-num ${
+                                  arqueoCalc.estadoCuadre === 'FALTANTE'
+                                    ? 'metric-deducted'
+                                    : arqueoCalc.estadoCuadre === 'CUADRADA'
+                                      ? 'caja-amount-highlight'
+                                      : ''
+                                }`}
+                              >
+                                {arqueoCalc.diferenciaCentavos !== null
+                                  ? formatSignedUsd(arqueoCalc.diferenciaCentavos / 100)
+                                  : '—'}
+                              </strong>
+                            </span>
+                            <span className={getCuadrePillClass(arqueoCalc.estadoCuadre)}>
+                              {getCuadreLabel(arqueoCalc.estadoCuadre)}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mc-arqueo-header-actions">
+                    {isArqueoOpen && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={handleResetCounts}
+                        disabled={isClosing || uncertainClose}
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${isArqueoOpen ? 'btn-outline' : 'btn-primary'}`}
+                      onClick={() => setIsArqueoOpen((prev) => !prev)}
+                      aria-expanded={isArqueoOpen}
+                      aria-controls="mc-arqueo-panel-body"
+                    >
+                      {isArqueoOpen ? 'Ocultar arqueo' : 'Realizar arqueo'}
+                    </button>
+                  </div>
+                </div>
+
+                {uncertainClose && (
+                  <div className="alert alert-warning" role="alert">
+                    <strong>Resultado incierto del cierre:</strong> No se recibió confirmación del
+                    servidor. Comprueba el estado real antes de continuar.
+                    <div className="partial-actions">
+                      <button
+                        type="button"
+                        className="inline-link-btn"
+                        disabled={isCheckingUncertain}
+                        onClick={() => void verifyRealStateAfterUncertainClose(sesionAbierta.id)}
+                      >
+                        {isCheckingUncertain
+                          ? 'Comprobando estado real...'
+                          : 'Comprobar estado real de la caja'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {expectedChangedNotice && closeStep !== 'review' && (
+                  <div className="alert alert-warning" role="alert">
+                    {expectedChangedNotice}
+                  </div>
+                )}
+
+                {closeError && closeStep !== 'review' && (
+                  <div className="alert alert-error" role="alert">
+                    {closeError}
+                  </div>
+                )}
+
+                {isArqueoOpen && (
+                  <form
+                    id="mc-arqueo-panel-body"
+                    onSubmit={handleProceedToReview}
+                    className="mc-arqueo-form"
+                    noValidate
+                  >
+                    <div className="mc-arqueo-columns">
+                      {/* Billetes USD */}
+                      <div className="mc-denom-group">
+                        <div className="mc-denom-group-head">
+                          <span>Billetes USD</span>
+                          <span>Cant.</span>
+                          <span className="mc-align-right">Subtotal</span>
+                        </div>
+                        <div className="mc-denom-list">
+                          {USD_BILLETES.map((def) => {
+                            const row = rowByKey.get(def.key);
+                            const isInvalid = row?.cantidad === null;
+                            return (
+                              <div
+                                key={def.key}
+                                className={`mc-denom-row ${isInvalid ? 'arqueo-row-invalid' : ''}`}
+                              >
+                                <label htmlFor={`denom-${def.key}`} className="mc-denom-label">
+                                  <strong className="mc-num">
+                                    {formatUsd(def.valorDenominacion)}
+                                  </strong>
+                                  <span>Billete</span>
+                                </label>
+                                <input
+                                  id={`denom-${def.key}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  className="mc-denom-input mc-num"
+                                  value={denominationInputs[def.key] ?? '0'}
+                                  onChange={(e) =>
+                                    handleDenominationChange(def.key, e.target.value)
+                                  }
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  disabled={isClosing || uncertainClose}
+                                  aria-label={`Cantidad de ${def.label}`}
+                                />
+                                <span className="mc-denom-subtotal mc-num">
+                                  {isInvalid
+                                    ? 'Inválido'
+                                    : formatCentsUsd(row?.subtotalCentavos ?? 0)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Monedas USD */}
+                      <div className="mc-denom-group">
+                        <div className="mc-denom-group-head">
+                          <span>Monedas USD</span>
+                          <span>Cant.</span>
+                          <span className="mc-align-right">Subtotal</span>
+                        </div>
+                        <div className="mc-denom-list">
+                          {USD_MONEDAS.map((def) => {
+                            const row = rowByKey.get(def.key);
+                            const isInvalid = row?.cantidad === null;
+                            return (
+                              <div
+                                key={def.key}
+                                className={`mc-denom-row ${isInvalid ? 'arqueo-row-invalid' : ''}`}
+                              >
+                                <label htmlFor={`denom-${def.key}`} className="mc-denom-label">
+                                  <strong className="mc-num">
+                                    {formatUsd(def.valorDenominacion)}
+                                  </strong>
+                                  <span>Moneda</span>
+                                </label>
+                                <input
+                                  id={`denom-${def.key}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  className="mc-denom-input mc-num"
+                                  value={denominationInputs[def.key] ?? '0'}
+                                  onChange={(e) =>
+                                    handleDenominationChange(def.key, e.target.value)
+                                  }
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  disabled={isClosing || uncertainClose}
+                                  aria-label={`Cantidad de ${def.label}`}
+                                />
+                                <span className="mc-denom-subtotal mc-num">
+                                  {isInvalid
+                                    ? 'Inválido'
+                                    : formatCentsUsd(row?.subtotalCentavos ?? 0)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="checkbox-row mc-confirm-count-row">
+                      <input
+                        id="arqueo-confirmar-conteo"
+                        type="checkbox"
+                        checked={conteoConfirmado && isConteoConfirmadoVigente}
+                        onChange={(e) => handleToggleConteoConfirmado(e.target.checked)}
+                        disabled={
+                          isClosing ||
+                          uncertainClose ||
+                          !resumenFinanciero ||
+                          arqueoCalc.hasInvalidQuantity
+                        }
+                      />
+                      <span>
+                        Confirmo que terminé de contar físicamente todas las denominaciones (total
+                        contado:{' '}
+                        <strong className="mc-num">
+                          {formatCentsUsd(arqueoCalc.totalContadoCentavos)}
+                        </strong>
+                        ).
+                      </span>
+                    </label>
+
+                    <div className="mc-arqueo-footer">
+                      <div className="field-group mc-obs-field">
+                        <label htmlFor="caja-obs-cierre">Observación de cierre (opcional)</label>
+                        <input
+                          id="caja-obs-cierre"
+                          type="text"
+                          maxLength={1000}
+                          placeholder="Ej. Novedades del turno o motivo de diferencia..."
+                          value={observacionCierre}
+                          onChange={(e) => setObservacionCierre(e.target.value)}
+                          disabled={isClosing || uncertainClose}
+                        />
+                      </div>
+
+                      <div className="mc-arqueo-submit">
+                        <button
+                          type="submit"
+                          className="btn btn-danger"
+                          disabled={
+                            isClosing ||
+                            uncertainClose ||
+                            !resumenFinanciero ||
+                            arqueoCalc.hasInvalidQuantity ||
+                            arqueoEstado !== 'REVISADO'
+                          }
+                        >
+                          Revisar cierre
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
+              </section>
+            </div>
+          ) : (
+            /* SIN CAJA ABIERTA: FORMULARIO COMPACTO PARA ABRIR UN NUEVO TURNO */
+            <section className="panel-card caja-open-card" aria-labelledby="abrir-caja-titulo">
+              <div className="modal-meta-row">
+                <span className="pill pill-muted">Sin caja abierta</span>
+              </div>
+              <h3 id="abrir-caja-titulo">Abrir caja</h3>
+
+              {openError && (
+                <div className="alert alert-error" role="alert">
+                  {openError}
+                </div>
+              )}
+
+              <form onSubmit={handleRequestOpenConfirm} className="login-form" noValidate>
+                <div className="field-group">
+                  <label htmlFor="caja-monto-inicial">Fondo inicial (USD)</label>
+                  <input
+                    id="caja-monto-inicial"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Ej. 50.00"
+                    value={montoInicialInput}
+                    onChange={(e) => {
+                      setMontoInicialInput(e.target.value);
+                      setAwaitingOpenConfirm(false);
+                    }}
+                    disabled={isOpening}
+                    required
+                  />
+                </div>
+
+                {awaitingOpenConfirm && parsedPreviewMonto !== null ? (
+                  <div
+                    className="confirm-action-box"
+                    role="region"
+                    aria-label="Confirmar apertura de caja"
+                  >
+                    <strong>Confirmar apertura de caja</strong>
+                    <p>
+                      Responsable: <strong>{user?.nombreCompleto}</strong> · Fondo inicial:{' '}
+                      <strong className="mc-num">{formatUsd(parsedPreviewMonto)}</strong>.
+                    </p>
+                    <div className="action-row">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => void handleConfirmOpen()}
+                        disabled={isOpening}
+                      >
+                        {isOpening ? (
+                          <>
+                            <span className="spinner" aria-hidden="true" />
+                            <span>Abriendo caja...</span>
+                          </>
+                        ) : (
+                          'Confirmar apertura'
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => setAwaitingOpenConfirm(false)}
+                        disabled={isOpening}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="submit" className="btn btn-primary btn-full" disabled={isOpening}>
+                    Abrir caja
+                  </button>
+                )}
+              </form>
+            </section>
+          )}
+        </>
+      ) : (
+        /* PESTAÑA B: HISTORIAL DE CAJAS COMPACTO */
+        <section className="panel-card" aria-labelledby="mis-sesiones-titulo">
+          <div className="panel-header-row">
+            <h3 id="mis-sesiones-titulo">Historial de cajas ({sesionesFiltradas.length})</h3>
+            <div className="mc-history-filters" role="group" aria-label="Filtrar sesiones por estado">
+              {(['TODAS', 'ABIERTA', 'CERRADA'] as const).map((estado) => (
+                <button
+                  key={estado}
+                  type="button"
+                  className={`btn btn-sm ${
+                    historialFiltro === estado ? 'btn-primary' : 'btn-outline'
+                  }`}
+                  onClick={() => setHistorialFiltro(estado)}
+                >
+                  {estado === 'TODAS' ? 'Todas' : estado === 'ABIERTA' ? 'Abiertas' : 'Cerradas'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {isInitialLoading ? (
+            <p className="empty-state">Cargando historial de cajas...</p>
+          ) : sesionesFiltradas.length === 0 ? (
+            <p className="empty-state">No hay sesiones registradas con este filtro.</p>
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table mc-history-table">
+                <thead>
+                  <tr>
+                    <th>Sesión</th>
+                    <th>Cajero</th>
+                    <th>Apertura</th>
+                    <th>Cierre</th>
+                    <th>Estado</th>
+                    <th className="mc-align-right">Diferencia</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sesionesFiltradas.map((sesion) => (
+                    <tr
+                      key={sesion.id}
+                      className={selectedHistoryId === sesion.id ? 'row-selected' : ''}
+                    >
+                      <td>
+                        <strong>#{sesion.id}</strong>
+                      </td>
+                      <td>{sesion.usuarioNombre}</td>
+                      <td className="nowrap-cell">{formatDateTime(sesion.fechaApertura)}</td>
+                      <td className="nowrap-cell">
+                        {sesion.fechaCierre ? (
+                          formatDateTime(sesion.fechaCierre)
+                        ) : (
+                          <span className="cell-subtext-inline">En curso</span>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`pill ${
+                            sesion.estado === 'ABIERTA' ? 'pill-success' : 'pill-muted'
+                          }`}
+                        >
+                          {sesion.estado}
+                        </span>
+                      </td>
+                      <td className="nowrap-cell mc-align-right">
+                        {sesion.estado === 'CERRADA' && sesion.diferenciaEfectivo !== null ? (
+                          <span className="mc-diff-cell">
+                            <strong
+                              className={`mc-num ${
+                                sesion.resultadoCuadre === 'FALTANTE'
+                                  ? 'metric-deducted'
+                                  : sesion.resultadoCuadre === 'CUADRADA'
+                                    ? 'caja-amount-highlight'
+                                    : ''
+                              }`}
+                            >
+                              {formatSignedUsd(sesion.diferenciaEfectivo)}
+                            </strong>
+                            {sesion.resultadoCuadre && (
+                              <span className={getCuadrePillClass(sesion.resultadoCuadre)}>
+                                {getCuadreLabel(sesion.resultadoCuadre)}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="cell-subtext-inline">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => void handleViewHistoryDetail(sesion.id)}
+                        >
+                          Ver detalle
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       )}
 
-      {/* DETALLE DE SESION HISTORICA SELECCIONADA */}
-      {selectedHistoryId !== null && (
-        isLoadingHistoryDetail ? (
-          <section className="panel-card">
-            <p className="empty-state">Cargando detalle de la sesión #{selectedHistoryId}...</p>
-          </section>
-        ) : historyDetailError ? (
-          <div className="alert alert-error" role="alert">
-            {historyDetailError}
+      {/* MODAL COMPACTO DE CONFIRMACIÓN DEFINITIVA DE CIERRE DE CAJA */}
+      {closeStep === 'review' && sesionAbierta && resumenFinanciero && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              cancelCloseReview();
+            }
+          }}
+        >
+          <div
+            className="modal-dialog mc-close-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-confirmar-cierre-titulo"
+          >
+            <header className="modal-header mc-modal-header-compact">
+              <div className="modal-title-group">
+                <div className="modal-meta-row">
+                  <span className="pill pill-warning">Cierre definitivo</span>
+                  <span className="pill pill-muted">Caja #{sesionAbierta.id}</span>
+                </div>
+                <h2 id="modal-confirmar-cierre-titulo">Confirmar cierre de caja</h2>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={cancelCloseReview}
+                disabled={isClosing}
+                aria-label="Cancelar cierre de caja"
+              >
+                ✕
+              </button>
+            </header>
+
+            <div className="modal-body mc-modal-body-compact">
+              {(staleWarning || isReviewStale) && (
+                <div className="alert alert-warning" role="alert">
+                  <strong>El saldo cambió durante la revisión:</strong>{' '}
+                  {staleWarning ??
+                    `Nuevo efectivo esperado: ${formatUsd(resumenFinanciero.totalEfectivoEsperado)}.`}
+                  <div className="partial-actions">
+                    <button
+                      type="button"
+                      className="inline-link-btn"
+                      onClick={handleAcceptUpdatedSummaryInReview}
+                      disabled={isClosing}
+                    >
+                      Actualizar revisión
+                    </button>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      className="inline-link-btn"
+                      onClick={cancelCloseReview}
+                      disabled={isClosing}
+                    >
+                      Volver a editar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {closeError && (
+                <div className="alert alert-error" role="alert">
+                  {closeError}
+                </div>
+              )}
+
+              <dl className="mc-review-grid">
+                <div>
+                  <dt>Caja</dt>
+                  <dd>#{sesionAbierta.id}</dd>
+                </div>
+                <div>
+                  <dt>Responsable</dt>
+                  <dd>{sesionAbierta.usuarioNombre}</dd>
+                </div>
+                <div>
+                  <dt>Fondo inicial</dt>
+                  <dd className="mc-num">{formatUsd(resumenFinanciero.montoInicial)}</dd>
+                </div>
+                <div>
+                  <dt>Efectivo esperado</dt>
+                  <dd className="mc-num">{formatUsd(resumenFinanciero.totalEfectivoEsperado)}</dd>
+                </div>
+                <div>
+                  <dt>Efectivo contado</dt>
+                  <dd className="mc-num">{formatCentsUsd(arqueoCalc.totalContadoCentavos)}</dd>
+                </div>
+                <div>
+                  <dt>Diferencia del arqueo</dt>
+                  <dd className="mc-diff-cell">
+                    <strong
+                      className={`mc-num ${
+                        arqueoCalc.estadoCuadre === 'FALTANTE'
+                          ? 'metric-deducted'
+                          : arqueoCalc.estadoCuadre === 'CUADRADA'
+                            ? 'caja-amount-highlight'
+                            : ''
+                      }`}
+                    >
+                      {arqueoCalc.diferenciaCentavos !== null
+                        ? formatSignedUsd(arqueoCalc.diferenciaCentavos / 100)
+                        : '—'}
+                    </strong>
+                    <span className={getCuadrePillClass(arqueoCalc.estadoCuadre)}>
+                      {getCuadreLabel(arqueoCalc.estadoCuadre)}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+
+              {countedNonZeroRows.length === 0 ? (
+                <p className="mc-review-note">
+                  Conteo físico en cero (<strong>$0.00</strong>).
+                </p>
+              ) : (
+                <div className="table-responsive mc-review-table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Denominación</th>
+                        <th className="mc-align-right">Cant.</th>
+                        <th className="mc-align-right">Subtotal</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {countedNonZeroRows.map((row) => (
+                        <tr key={row.def.key}>
+                          <td>
+                            {row.def.tipoMoneda === 'BILLETE' ? 'Billete' : 'Moneda'}{' '}
+                            <strong className="mc-num">
+                              {formatUsd(row.def.valorDenominacion)}
+                            </strong>
+                          </td>
+                          <td className="mc-align-right mc-num">{row.cantidad}</td>
+                          <td className="mc-align-right mc-num">
+                            <strong>{formatCentsUsd(row.subtotalCentavos)}</strong>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {observacionCierre.trim() && (
+                <div className="caja-obs-box">
+                  <strong>Observación:</strong> {observacionCierre.trim()}
+                </div>
+              )}
+
+              <div className="mc-modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={cancelCloseReview}
+                  disabled={isClosing}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => void handleConfirmClose()}
+                  disabled={isClosing || uncertainClose || isReviewStale}
+                >
+                  {isClosing ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      <span>Cerrando caja...</span>
+                    </>
+                  ) : (
+                    'Confirmar cierre'
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
-        ) : historyDetail ? (
-          <DetalleSesionCajaCard detail={historyDetail} onClose={closeHistoryDetail} />
-        ) : null
+        </div>
       )}
 
-      {/* HISTORIAL DE SESIONES PROPIAS */}
-      <section className="panel-card" aria-labelledby="mis-sesiones-titulo">
-        <div className="panel-header-row">
-          <h2 id="mis-sesiones-titulo">Mis sesiones de caja ({misSesiones.length})</h2>
-        </div>
-
-        {isInitialLoading ? (
-          <p className="empty-state">Cargando historial de tus sesiones...</p>
-        ) : misSesiones.length === 0 ? (
-          <p className="empty-state">
-            Todavía no tienes sesiones de caja registradas en tu historial.
-          </p>
-        ) : (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Sesión</th>
-                  <th>Estado</th>
-                  <th>Fondo inicial</th>
-                  <th>Esperado / Contado</th>
-                  <th>Transf. / Tarjetas</th>
-                  <th>Cuadre</th>
-                  <th>Apertura</th>
-                  <th>Cierre</th>
-                  <th>Detalle</th>
-                </tr>
-              </thead>
-              <tbody>
-                {misSesiones.map((sesion) => (
-                  <tr
-                    key={sesion.id}
-                    className={selectedHistoryId === sesion.id ? 'row-selected' : ''}
-                  >
-                    <td>
-                      <strong>#{sesion.id}</strong>
-                    </td>
-                    <td>
-                      <span
-                        className={`pill ${
-                          sesion.estado === 'ABIERTA' ? 'pill-success' : 'pill-muted'
-                        }`}
-                      >
-                        {sesion.estado}
-                      </span>
-                    </td>
-                    <td>
-                      <strong>{formatUsd(sesion.montoInicial)}</strong>
-                    </td>
-                    <td className="nowrap-cell">
-                      {sesion.estado === 'CERRADA' &&
-                      sesion.totalEfectivoEsperado !== null &&
-                      sesion.totalContadoEfectivo !== null ? (
-                        <>
-                          {formatUsd(sesion.totalEfectivoEsperado)} /{' '}
-                          <strong>{formatUsd(sesion.totalContadoEfectivo)}</strong>
-                        </>
-                      ) : (
-                        <span className="cell-subtext-inline">En curso</span>
-                      )}
-                    </td>
-                    <td className="nowrap-cell">
-                      {sesion.estado === 'CERRADA' ? (
-                        <>
-                          {sesion.totalTransferencias !== null
-                            ? formatUsd(sesion.totalTransferencias)
-                            : '—'}{' '}
-                          /{' '}
-                          {sesion.totalTarjetas !== null
-                            ? formatUsd(sesion.totalTarjetas)
-                            : '—'}
-                        </>
-                      ) : (
-                        <span className="cell-subtext-inline">Ver detalle</span>
-                      )}
-                    </td>
-                    <td>
-                      {sesion.estado === 'CERRADA' && sesion.resultadoCuadre ? (
-                        <span className={getCuadrePillClass(sesion.resultadoCuadre)}>
-                          {getCuadreLabel(sesion.resultadoCuadre)}
+      {/* MODAL COMPACTO DE DETALLE DE SESIÓN HISTÓRICA */}
+      {selectedHistoryId !== null && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              closeHistoryDetail();
+            }
+          }}
+        >
+          <div
+            className="modal-dialog mc-history-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-detalle-sesion-titulo"
+          >
+            <header className="modal-header mc-modal-header-compact">
+              <div className="modal-title-group">
+                {historyDetail && (
+                  <div className="modal-meta-row">
+                    <span
+                      className={`pill ${
+                        historyDetail.sesion.estado === 'CERRADA' ? 'pill-muted' : 'pill-success'
+                      }`}
+                    >
+                      {historyDetail.sesion.estado}
+                    </span>
+                    {historyDetail.sesion.estado === 'CERRADA' &&
+                      (historyDetail.resultadoCuadre ?? historyDetail.sesion.resultadoCuadre) && (
+                        <span
+                          className={getCuadrePillClass(
+                            historyDetail.resultadoCuadre ?? historyDetail.sesion.resultadoCuadre
+                          )}
+                        >
+                          {getCuadreLabel(
+                            historyDetail.resultadoCuadre ?? historyDetail.sesion.resultadoCuadre
+                          )}
                         </span>
-                      ) : (
-                        <span className="cell-subtext-inline">—</span>
                       )}
-                    </td>
-                    <td className="nowrap-cell">{formatDateTime(sesion.fechaApertura)}</td>
-                    <td className="nowrap-cell">
-                      {sesion.fechaCierre ? (
-                        formatDateTime(sesion.fechaCierre)
-                      ) : (
-                        <span className="cell-subtext-inline">En curso</span>
-                      )}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${
-                          selectedHistoryId === sesion.id ? 'btn-primary' : 'btn-outline'
-                        }`}
-                        onClick={() => void handleViewHistoryDetail(sesion.id)}
-                      >
-                        {selectedHistoryId === sesion.id ? 'Viendo' : 'Ver detalle'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                  </div>
+                )}
+                <h2 id="modal-detalle-sesion-titulo">Detalle de sesión #{selectedHistoryId}</h2>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={closeHistoryDetail}
+                aria-label="Cerrar detalle de sesión"
+              >
+                ✕
+              </button>
+            </header>
+
+            <div className="modal-body mc-modal-body-compact">
+              {isLoadingHistoryDetail ? (
+                <p className="empty-state">Cargando detalle de la sesión #{selectedHistoryId}...</p>
+              ) : historyDetailError ? (
+                <div className="alert alert-error" role="alert">
+                  {historyDetailError}
+                </div>
+              ) : historyDetail ? (
+                <DetalleSesionCajaCard detail={historyDetail} embedded />
+              ) : null}
+            </div>
           </div>
-        )}
-      </section>
+        </div>
+      )}
     </div>
   );
 }
